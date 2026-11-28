@@ -297,10 +297,6 @@ impl Events {
         }
     }
 
-    pub fn get_event_id(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(|e| e.event_id())
-    }
-
     pub fn has_event_by_name(&self, name: &str) -> bool {
         self.0.contains(name)
     }

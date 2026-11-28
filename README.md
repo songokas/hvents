@@ -321,7 +321,16 @@ time:
   event_id: time_events # event id can be used to overwrite a previous event with the same id
 ```
 
-Scheduling the same event will overwrite the previous event.
+Scheduling the same `time` event again keeps the previous one pending, each with its own data. `repeat` events keep a single pending instance per name. Only scheduling an event with the same `event_id` overwrites the previous event, which restarts a delay, for example to turn lights off 5 minutes after the *last* motion:
+
+```yaml
+lights_off:
+  time:
+    execute_time: in 5 minutes
+    event_id: lights_off
+```
+
+Events removed from the configuration are dropped on restart. All pending events are restored after a restart when `restore` is configured.
 
 All times are in local timezone.
 

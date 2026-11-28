@@ -14,7 +14,7 @@ use hvents::executors::http::http_executor;
 #[cfg(feature = "rumqttc")]
 use hvents::executors::mqtt::mqtt_executor;
 use hvents::executors::queue::{STATE_KEY, event_executor};
-use hvents::executors::time::timed_executor;
+use hvents::executors::time::{is_restored, restore_time_events, timed_executor};
 use hvents::gherkin::definition_factory::create_definitions;
 use hvents::gherkin::definition_parser::create_events_from_definitions;
 #[cfg(feature = "reqwest")]
@@ -253,34 +253,16 @@ fn main() -> Result<(), anyhow::Error> {
             )
         });
 
-        let mut time_events = IndexMap::new();
-        for ref_event in events.iter().filter(|e| e.time_event().is_some()) {
-            let timer_event = database.get::<ReferencingEvent>(ref_event.event_id());
-            if let Some(false) = timer_event
-                .as_ref()
-                .and_then(|r| r.time_event())
-                .map(|t| t.expired(now()))
-            {
-                debug!("Restore event {}", ref_event.event_id());
-                time_events.insert(
-                    ref_event.event_id().to_string(),
-                    timer_event.expect("time event"),
-                );
-            }
-        }
+        let time_events = restore_time_events(&mut database, &events, now());
         for name in config.start_with.iter() {
-            let event_id = events
-                .get_event_id(name)
-                .unwrap_or_else(|| panic!("Event {name} must exit"));
-            if time_events.contains_key(event_id) {
+            if is_restored(&time_events, name) {
                 continue;
-            } else {
-                let event = events
-                    .get_event_by_name(name)
-                    .unwrap_or_else(|| panic!("Event {name} must exit"));
-                info!("Start event {}", event.name);
-                queue_tx.send(event)?;
             }
+            let event = events
+                .get_event_by_name(name)
+                .unwrap_or_else(|| panic!("Event {name} must exit"));
+            info!("Start event {}", event.name);
+            queue_tx.send(event)?;
         }
         let _timer_handle = s.spawn(|| {
             if let Err(e) =

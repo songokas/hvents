@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **BREAKING:** time events without `event_id` are now stacked instead of overwriting each other, so the same event can be pending many times, each with its own data and metadata; only an explicit `event_id` overwrites a pending event. Repeat events are unchanged and keep one pending instance per name. Configs that rely on a new push restarting a delay (for example "motion -> turn off in 5 minutes") must set `event_id` on that time event to keep the old behaviour
+- pending time events are saved under the `timers/` database key prefix; records saved by earlier versions under a bare event id are ignored and can be deleted from the `restore` directory (everything except `queue_state` and `timers%2F*`)
+- time events that are no longer defined in the configuration are dropped on restart instead of being kept
+- a time event pushed while it is already due, right after the same event fired (for example an event chaining back into itself), is ignored so it cannot fire repeatedly inside its execution period
+
+### Fixed
+
+- every pending time event is restored after a crash or restart, not only one per configured event
+
 ## [0.5.2] - 2026-11-05
 
 ### Added

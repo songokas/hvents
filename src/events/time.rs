@@ -36,6 +36,17 @@ impl TimeEvent {
         }
     }
 
+    /// Gives the event a unique instance id unless one was set explicitly, so
+    /// the same event can be scheduled many times without overwriting itself
+    pub fn ensure_event_id(&mut self, name: &str) {
+        if self.event_id.is_none() {
+            let nanos = chrono::Utc::now()
+                .timestamp_nanos_opt()
+                .expect("timestamp in nanoseconds");
+            self.event_id = Some(format!("{name}_{nanos}"));
+        }
+    }
+
     pub fn reset(mut self) -> Self {
         self.execute_time = self.execute_time.reset();
         self
@@ -252,6 +263,33 @@ mod tests {
     use crate::config::{init_location, now};
 
     use super::*;
+
+    fn time_event(event_id: Option<&str>) -> TimeEvent {
+        TimeEvent {
+            execute_time: "now".parse().unwrap(),
+            event_id: event_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn test_ensure_event_id_generates_unique_ids() {
+        let mut first = time_event(None);
+        let mut second = time_event(None);
+        first.ensure_event_id("name");
+        second.ensure_event_id("name");
+
+        let (first, second) = (first.event_id.unwrap(), second.event_id.unwrap());
+        assert!(first.starts_with("name_"), "{first}");
+        assert!(second.starts_with("name_"), "{second}");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn test_ensure_event_id_keeps_explicit() {
+        let mut event = time_event(Some("abc"));
+        event.ensure_event_id("name");
+        assert_eq!(event.event_id.as_deref(), Some("abc"));
+    }
 
     #[test]
     fn test_execution_time_from_json() {

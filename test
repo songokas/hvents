@@ -116,6 +116,89 @@ EOF
     kill "$pids"
 }
 
+test_time_stack() {
+    echo "test_time_stack"
+    local file="/tmp/_test_write_time_stack"
+    local restoreDir="/tmp/_data_hevents_time_stack"
+    local config=$(cat <<EOF
+events:
+    listen:
+        api_listen:
+            path: /push
+            method: post
+            request_content: text
+        next_event: schedule
+    schedule:
+        time: in 5 seconds
+        next_event: write_to_file
+    write_to_file:
+        file_write:
+            file: $file
+            mode: append
+http:
+    default: 127.0.0.1:12334
+start_with:
+    - listen
+restore: $restoreDir
+EOF
+)
+
+    local pids=()
+
+    rm "$file" || true
+    rm -rf "$restoreDir" || true
+
+    $BIN <(echo -n "$config") & pids+=($!)
+    sleep 1
+    curl -s -X POST -d "first," 127.0.0.1:12334/push
+    sleep 1
+    curl -s -X POST -d "second," 127.0.0.1:12334/push
+    sleep 1
+    # crash while both events are pending
+    kill "$pids"
+    if [ -f "$file" ]; then
+        echo "File should not exist"
+        exit 1
+    fi
+
+    local pids=()
+    $BIN <(echo -n "$config") & pids+=($!)
+    sleep 5
+    assert_file_content "$file" "first,second,"
+    kill "$pids"
+}
+
+test_time_self_chain() {
+    echo "test_time_self_chain"
+    local file="/tmp/_test_write_time_self_chain"
+    local at=$(date -d '+3 seconds' +%H:%M:%S)
+    local config=$(cat <<EOF
+events:
+    daily:
+        time: "$at"
+        next_event: write_to_file
+    write_to_file:
+        file_write:
+            file: $file
+            mode: append
+        data: x
+        next_event: daily
+start_with:
+    - daily
+EOF
+)
+
+    local pids=()
+
+    rm "$file" || true
+
+    $BIN <(echo -n "$config") & pids+=($!)
+    sleep 7
+    # the event schedules itself again but must fire only once in its window
+    assert_file_content "$file" "x"
+    kill "$pids"
+}
+
 test_mqtt() {
     echo "test_mqtt"
     local data="Hi PeterHi David"
@@ -447,6 +530,8 @@ test_all() {
     test_mqtt
     test_reschedule
     test_schedule_on_crash
+    test_time_stack
+    test_time_self_chain
     test_event_queue_does_not_block
     test_many_events
 }

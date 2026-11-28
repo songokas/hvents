@@ -337,12 +337,15 @@ pub fn event_executor(
                         continue;
                     }
                 }
-                EventType::Time(e) => {
+                EventType::Time(mut e) => {
+                    e.ensure_event_id(&received.name);
                     received.event_type = EventType::Time(e.reset());
                     timer_tx.send(received).expect("timer queue");
                     continue;
                 }
                 EventType::Repeat(e) => {
+                    // a repeat keeps one pending instance per name (or explicit
+                    // event_id), stacking recurring schedules would multiply them
                     received.event_type = EventType::Repeat(e.reset());
                     timer_tx.send(received).expect("timer queue");
                     continue;
@@ -580,7 +583,11 @@ mod tests {
         });
 
         let event = timer_rx.recv_timeout(Duration::from_millis(200)).unwrap();
-        assert_eq!(event.event_id(), "test1");
+        assert!(
+            event.event_id().starts_with("test1_"),
+            "{}",
+            event.event_id()
+        );
         assert_eq!(event.name, "test1");
         assert_eq!(event.data, json!({ "test1": "text" }));
         let event = timer_rx.recv_timeout(Duration::from_millis(200)).unwrap();
@@ -589,10 +596,66 @@ mod tests {
         assert_eq!(event.name, "test1");
         assert_eq!(event.data, json!({ "test1": "text", "test3": "text" }));
         let event = timer_rx.recv_timeout(Duration::from_millis(200)).unwrap();
-        assert_eq!(event.event_id(), "test1");
+        assert!(
+            event.event_id().starts_with("test1_"),
+            "{}",
+            event.event_id()
+        );
         assert_eq!(event.data, json!({ "test1": "new_text", "test5": "text" }));
         let result = timer_rx.recv_timeout(Duration::from_millis(200));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_time_events_stack_but_repeat_events_do_not() {
+        let (timer_tx, timer_rx) = channel();
+        let (queue_tx, queue_rx) = channel();
+        let time_event = |name: &str, repeat: bool| {
+            let t = TimeEvent {
+                execute_time: "in 1 hour".parse().unwrap(),
+                event_id: None,
+            };
+            ReferencingEvent {
+                name: name.to_string(),
+                event_type: if repeat {
+                    EventType::Repeat(t)
+                } else {
+                    EventType::Time(t)
+                },
+                ..ReferencingEvent::default()
+            }
+        };
+        let events = [time_event("once", false), time_event("again", true)];
+
+        spawn(move || {
+            for event in [&events[0], &events[0], &events[1], &events[1]] {
+                queue_tx.send(event.clone()).unwrap();
+            }
+            let events = Events::new(events.into_iter().collect());
+            event_executor(
+                &events,
+                queue_rx,
+                queue_tx.clone(),
+                timer_tx,
+                Store::in_memory(),
+                None,
+                MqttPool::default(),
+                ClientPool::default(),
+                HttpQueuePool::default(),
+                &Handlebars::new(),
+            )
+            .unwrap();
+        });
+
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let event = timer_rx.recv_timeout(Duration::from_millis(200)).unwrap();
+            ids.push(event.event_id().to_string());
+        }
+        assert_ne!(ids[0], ids[1], "time events stack");
+        assert!(ids[0].starts_with("once_") && ids[1].starts_with("once_"));
+        assert_eq!(ids[2], "again", "repeat events keep one pending instance");
+        assert_eq!(ids[3], "again");
     }
 
     #[test]

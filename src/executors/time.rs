@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::NaiveDateTime;
 use indexmap::IndexMap;
 use log::{debug, info, warn};
 use metrics::{counter, gauge};
@@ -15,6 +16,53 @@ use crate::{
     events::{EventType, Events, ReferencingEvent, time::COOL_DOWN_DURATION},
 };
 
+/// All pending time events are persisted under this key prefix
+pub const TIMER_KEY_PREFIX: &str = "timers/";
+
+pub fn timer_key(event_id: &str) -> String {
+    format!("{TIMER_KEY_PREFIX}{event_id}")
+}
+
+/// Loads every pending time event saved by a previous run, keyed by instance id.
+/// Records that are expired, unreadable or belong to an event that is no longer
+/// in the configuration are removed from the database.
+pub fn restore_time_events(
+    database: &mut impl KeyValueStore,
+    events: &Events,
+    now: NaiveDateTime,
+) -> IndexMap<String, ReferencingEvent> {
+    let mut restored = IndexMap::new();
+    for key in database.list(TIMER_KEY_PREFIX) {
+        let Some(event) = database.get::<ReferencingEvent>(&key) else {
+            warn!("Removed unreadable time event record {key}");
+            database.remove(&key);
+            continue;
+        };
+        if events.get_event_by_name(&event.name).is_none() {
+            info!("Removed time event={} missing in configuration", event.name);
+            database.remove(&key);
+            continue;
+        }
+        if event.time_event().is_none_or(|t| t.expired(now)) {
+            info!("Removed expired event={}", event.event_id());
+            database.remove(&key);
+            continue;
+        }
+        debug!("Restore event {}", event.event_id());
+        let event_id = key
+            .strip_prefix(TIMER_KEY_PREFIX)
+            .unwrap_or(&key)
+            .to_string();
+        restored.insert(event_id, event);
+    }
+    restored
+}
+
+/// True when a restored time event with this name is already pending
+pub fn is_restored(time_events: &IndexMap<String, ReferencingEvent>, name: &str) -> bool {
+    time_events.values().any(|e| e.name == name)
+}
+
 pub fn timed_executor(
     events: &Events,
     mut events_to_execute: IndexMap<String, ReferencingEvent>,
@@ -23,20 +71,29 @@ pub fn timed_executor(
     mut database: impl KeyValueStore,
 ) -> Result<(), anyhow::Error> {
     let mut delay_events: HashMap<String, Instant> = HashMap::new();
+    // event names that fired recently, used to stop an event that chains back
+    // into itself from firing again inside its own execution period
+    let mut fired_names: HashMap<String, Instant> = HashMap::new();
     loop {
         delay_events.retain(|_, d| d.elapsed() <= COOL_DOWN_DURATION);
+        fired_names.retain(|_, d| d.elapsed() <= COOL_DOWN_DURATION);
         for time_event in timer_rx.try_iter() {
             counter!("hvents.scheduler.incoming_events", "event_type" => time_event.event_type.to_string())
                 .increment(1);
 
-            let event_id = if time_event.event_id() != time_event.name {
-                time_event.event_id().to_string()
-            } else {
-                events
-                    .get_event_id(&time_event.name)
-                    .unwrap_or_else(|| panic!("Event {} must exit", time_event.name))
-                    .to_string()
-            };
+            let event_id = time_event.event_id().to_string();
+
+            if let EventType::Time(t) = &time_event.event_type
+                && fired_names.contains_key(&time_event.name)
+                && t.matches(now())
+            {
+                debug!(
+                    "Ignoring due event={} id={event_id}, same event fired less than {}ms ago",
+                    time_event.name,
+                    COOL_DOWN_DURATION.as_millis()
+                );
+                continue;
+            }
 
             debug!(
                 "Schedule time event with id={event_id} event={} next_event={} execute_time={}",
@@ -47,7 +104,7 @@ pub fn timed_executor(
                     .map(|t| t.execute_time.to_string())
                     .unwrap_or_else(|| "instant".to_string())
             );
-            if let Err(e) = database.insert(&event_id, &time_event) {
+            if let Err(e) = database.insert(&timer_key(&event_id), &time_event) {
                 warn!("Unable to persist time event id={event_id}: {e:#}");
             }
             if let Some(e) = events_to_execute.insert(event_id, time_event) {
@@ -76,6 +133,7 @@ pub fn timed_executor(
                 .shift_remove(&event_id)
                 .expect("event must exist");
 
+            fired_names.insert(current_event.name.clone(), Instant::now());
             next_event.merge(current_event.data.clone());
             next_event.metadata = current_event.metadata.clone();
             debug!("Queue next event={}", next_event.event_id());
@@ -86,7 +144,7 @@ pub fn timed_executor(
                 queue_tx.send(current_event)?;
             }
 
-            database.remove(&event_id);
+            database.remove(&timer_key(&event_id));
             delay_events.insert(event_id, Instant::now());
         }
         if timeout {
@@ -96,7 +154,7 @@ pub fn timed_executor(
                 .filter_map(|(id, e)| e.time_event()?.expired(now).then_some(id))
             {
                 info!("Removed expired event={event_id}");
-                database.remove(event_id);
+                database.remove(&timer_key(event_id));
             }
             events_to_execute
                 .retain(|_, e| !e.time_event().map(|e| e.expired(now)).unwrap_or_default());
@@ -279,6 +337,306 @@ mod tests {
         assert_eq!(event.data, json!({ "test2": "text" }));
         let result = queue_rx.recv_timeout(Duration::from_millis(200));
         assert!(result.is_err(), "{result:?}");
+    }
+
+    fn temp_store(name: &str) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hvents_test_time_{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        (crate::database::init(dir.to_str()), dir)
+    }
+
+    fn spawn_executor(
+        events: &[ReferencingEvent],
+        store: Store,
+    ) -> (Sender<ReferencingEvent>, Receiver<ReferencingEvent>) {
+        let tevents = Events::new(events.iter().cloned().collect());
+        let (timer_tx, timer_rx) = channel();
+        let (queue_tx, queue_rx) = channel();
+        spawn(move || {
+            timed_executor(&tevents, Default::default(), timer_rx, queue_tx, store).unwrap();
+        });
+        (timer_tx, queue_rx)
+    }
+
+    #[test]
+    fn test_executor_stacks_events_with_distinct_ids() {
+        let target = create_time_event(now(), "test2", None, None, json!({ "test2": "text" }));
+        let first = create_time_event(
+            now(),
+            "test1",
+            Some("test1_1".to_string()),
+            Some("test2".to_string()),
+            json!({ "a": 1 }),
+        );
+        let second = create_time_event(
+            now(),
+            "test1",
+            Some("test1_2".to_string()),
+            Some("test2".to_string()),
+            json!({ "b": 2 }),
+        );
+        let (timer_tx, queue_rx) = spawn_executor(&[first.clone(), target], Store::in_memory());
+
+        // both pushes are scheduled before either has fired
+        timer_tx.send(first).unwrap();
+        timer_tx.send(second).unwrap();
+
+        let event = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(event.data, json!({ "a": 1, "test2": "text" }));
+        let event = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(event.data, json!({ "b": 2, "test2": "text" }));
+    }
+
+    #[test]
+    fn test_executor_drops_due_push_of_event_that_just_fired() {
+        // an event chaining back into itself must not fire again in its window
+        let target = create_time_event(now(), "test2", None, None, json!({}));
+        let first = create_time_event(
+            now(),
+            "test1",
+            Some("test1_1".to_string()),
+            Some("test2".to_string()),
+            json!({}),
+        );
+        let mut again = first.clone();
+        again.overwrite_event_id("test1_2".to_string());
+        let (timer_tx, queue_rx) = spawn_executor(&[first.clone(), target], Store::in_memory());
+
+        timer_tx.send(first).unwrap();
+        queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        sleep(Duration::from_millis(150));
+        timer_tx.send(again).unwrap();
+
+        let result = queue_rx.recv_timeout(Duration::from_millis(500));
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn test_executor_keeps_future_push_of_event_that_just_fired() {
+        let (store, dir) = temp_store("future_push");
+        let target = create_time_event(now(), "test2", None, None, json!({}));
+        let first = create_time_event(
+            now(),
+            "test1",
+            Some("test1_1".to_string()),
+            Some("test2".to_string()),
+            json!({}),
+        );
+        let mut later = first.clone();
+        later.overwrite_event_id("test1_2".to_string());
+        later.event_type = EventType::Time(TimeEvent {
+            execute_time: ExecuteTime::Time((
+                (now() + chrono::Duration::seconds(5)).time(),
+                "5 seconds".to_string(),
+            )),
+            event_id: Some("test1_2".to_string()),
+        });
+        let (timer_tx, queue_rx) = spawn_executor(&[first.clone(), target], store.clone());
+
+        timer_tx.send(first).unwrap();
+        queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        timer_tx.send(later).unwrap();
+        sleep(Duration::from_millis(250));
+
+        assert_eq!(store.list("timers/"), vec!["timers/test1_2"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn test_executor_schedules_event_not_in_config() {
+        // events pushed at runtime can carry an id and a name unknown to the config
+        let target = create_time_event(now(), "test2", None, None, json!({}));
+        let dynamic = create_time_event(
+            now(),
+            "dynamic",
+            None,
+            Some("test2".to_string()),
+            json!({ "d": 1 }),
+        );
+        let (timer_tx, queue_rx) = spawn_executor(&[target], Store::in_memory());
+
+        timer_tx.send(dynamic).unwrap();
+
+        let event = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(event.name, "test2");
+    }
+
+    #[test]
+    fn test_executor_persists_under_timer_prefix() {
+        let (store, dir) = temp_store("persists");
+        let future = create_time_event(
+            now() + chrono::Duration::seconds(5),
+            "test1",
+            Some("abc".to_string()),
+            None,
+            json!({}),
+        );
+        let (timer_tx, _queue_rx) = spawn_executor(std::slice::from_ref(&future), store.clone());
+
+        timer_tx.send(future).unwrap();
+        sleep(Duration::from_millis(250));
+
+        assert_eq!(store.list("timers/"), vec!["timers/abc"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn test_executor_removes_record_after_firing() {
+        let (store, dir) = temp_store("removes");
+        let target = create_time_event(now(), "test2", None, None, json!({}));
+        let due = create_time_event(
+            now(),
+            "test1",
+            Some("abc".to_string()),
+            Some("test2".to_string()),
+            json!({}),
+        );
+        let (timer_tx, queue_rx) = spawn_executor(&[due.clone(), target], store.clone());
+
+        timer_tx.send(due).unwrap();
+        queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        sleep(Duration::from_millis(150));
+
+        assert!(store.list("timers/").is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn test_executor_repeat_keeps_single_record_and_cools_down() {
+        let (store, dir) = temp_store("repeat");
+        let target = create_time_event(now(), "test3", None, None, json!({}));
+        let repeat = create_repeat_event(
+            now(),
+            "test2",
+            Some("abc".to_string()),
+            Some("test3".to_string()),
+            json!({}),
+        );
+        let (timer_tx, queue_rx) = spawn_executor(&[repeat.clone(), target], store.clone());
+
+        timer_tx.send(repeat).unwrap();
+        let event = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(event.name, "test3");
+
+        // the queue sends a repeated event back to the timer with the same id
+        let repeated = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(repeated.event_id(), "abc");
+        timer_tx.send(repeated).unwrap();
+
+        // cool down prevents it from firing again right away
+        assert!(queue_rx.recv_timeout(Duration::from_millis(400)).is_err());
+        assert_eq!(store.list("timers/"), vec!["timers/abc"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn datetime_event(at: NaiveDateTime, name: &str, event_id: &str) -> ReferencingEvent {
+        ReferencingEvent {
+            name: name.to_string(),
+            event_type: EventType::Time(TimeEvent {
+                execute_time: ExecuteTime::DateTime((at, "now".to_string())),
+                event_id: Some(event_id.to_string()),
+            }),
+            ..ReferencingEvent::default()
+        }
+    }
+
+    fn save(store: &mut Store, event: &ReferencingEvent) {
+        store.insert(&timer_key(event.event_id()), event).unwrap();
+    }
+
+    #[test]
+    fn test_restore_returns_all_pending_instances() {
+        let mut store = Store::in_memory();
+        let later = now() + chrono::Duration::hours(1);
+        save(&mut store, &datetime_event(later, "test1", "test1_1"));
+        save(&mut store, &datetime_event(later, "test1", "test1_2"));
+        save(
+            &mut store,
+            &create_time_event(now(), "daily", Some("daily_1".to_string()), None, json!({})),
+        );
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        let mut ids: Vec<&str> = restored.keys().map(String::as_str).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["daily_1", "test1_1", "test1_2"]);
+        assert_eq!(restored["test1_2"].name, "test1");
+    }
+
+    #[test]
+    fn test_restore_drops_expired_and_cleans_db() {
+        let mut store = Store::in_memory();
+        let past = now() - chrono::Duration::seconds(5);
+        save(&mut store, &datetime_event(past, "test1", "old"));
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        assert!(restored.is_empty());
+        assert!(store.list("timers/").is_empty());
+    }
+
+    #[test]
+    fn test_restore_ignores_non_timer_keys() {
+        let mut store = Store::in_memory();
+        store.insert("state", &json!({ "a": "b" })).unwrap();
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        assert!(restored.is_empty());
+        assert_eq!(store.list("state"), vec!["state"]);
+    }
+
+    #[test]
+    fn test_is_restored_matches_by_name() {
+        let mut restored = IndexMap::new();
+        let event = datetime_event(now(), "test1", "test1_1");
+        restored.insert("test1_1".to_string(), event);
+
+        assert!(is_restored(&restored, "test1"));
+        assert!(!is_restored(&restored, "test2"));
+    }
+
+    fn config_events() -> Events {
+        Events::new(
+            ["test1", "daily"]
+                .map(|name| create_time_event(now(), name, None, None, json!({})))
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn test_restore_drops_events_removed_from_config() {
+        let mut store = Store::in_memory();
+        let later = now() + chrono::Duration::hours(1);
+        save(&mut store, &datetime_event(later, "deleted", "deleted_1"));
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        assert!(restored.is_empty());
+        assert!(store.list("timers/").is_empty());
+    }
+
+    #[test]
+    fn test_restore_keeps_explicit_id_starting_with_prefix() {
+        let mut store = Store::in_memory();
+        let later = now() + chrono::Duration::hours(1);
+        save(&mut store, &datetime_event(later, "test1", "timers/x"));
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        assert_eq!(restored.keys().collect::<Vec<_>>(), vec!["timers/x"]);
+    }
+
+    #[test]
+    fn test_restore_removes_unreadable_records() {
+        let mut store = Store::in_memory();
+        store.insert("timers/bad", &"not an event").unwrap();
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        assert!(restored.is_empty());
+        assert!(store.list("timers/").is_empty());
     }
 
     fn create_time_event(
