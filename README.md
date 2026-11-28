@@ -17,22 +17,22 @@ Supports:
 amd64
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.5.2/hvents_0.5.2_amd64.deb \
-  && sudo apt install ./hvents_0.5.2_amd64.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_amd64.deb \
+  && sudo apt install ./hvents_0.6.0_amd64.deb
 ```
 
 armhf
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.5.2/hvents_0.5.2_armhf.deb \
-  && sudo apt install ./hvents_0.5.2_armhf.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_armhf.deb \
+  && sudo apt install ./hvents_0.6.0_armhf.deb
 ```
 
 arm64
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.5.2/hvents_0.5.2_arm64.deb \
-  && sudo apt install ./hvents_0.5.2_arm64.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_arm64.deb \
+  && sudo apt install ./hvents_0.6.0_arm64.deb
 ```
 
 ## Download binary
@@ -321,7 +321,7 @@ time:
   event_id: time_events # event id can be used to overwrite a previous event with the same id
 ```
 
-Scheduling the same `time` event again keeps the previous one pending, each with its own data. `repeat` events keep a single pending instance per name. Only scheduling an event with the same `event_id` overwrites the previous event, which restarts a delay, for example to turn lights off 5 minutes after the *last* motion:
+Scheduling the same `time` event again keeps the previous one pending, each with its own data. `repeat` events keep a single pending instance per name. Only scheduling an event with the same `event_id` overwrites the previous event, which restarts a delay, for example to turn lights off 5 minutes after the _last_ motion:
 
 ```yaml
 lights_off:
