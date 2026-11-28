@@ -1,0 +1,5 @@
+# The stock cross 0.2.5 image ships a 2018 mingw-w64 without libsynchronization,
+# which recent Rust std links against. Use the upstream main image until a newer
+# cross release is available. Pinned by digest for reproducible releases.
+[target.x86_64-pc-windows-gnu]
+image = "ghcr.io/cross-rs/x86_64-pc-windows-gnu:main@sha256:faf3c23e786ee681c32737331d76ef1a29d4c1d26f5c219ebd335a3f60d22629"
