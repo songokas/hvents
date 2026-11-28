@@ -5,7 +5,6 @@ edition = "2024"
 
 authors = ["Tomas Jakstas <tom.jakstas@gmail.com>"]
 description = "Configuration based home automation"
-homepage = "https://github.com/songokas/hvents"
 repository = "https://github.com/songokas/hvents"
 license = "LICENSE"
 readme = "README.md"
@@ -60,9 +59,6 @@ default = [
     "tiny_http",
 ]
 
-[build-dependencies]
-cargo-deb = "2"
-
 [profile.release]
 panic = 'abort'
 strip = true
@@ -78,7 +74,7 @@ copyright = "2024, Tomas Jakstas <tom.jakstas@gmail.com>"
 extended-description = """\
 Configuration based home automation\
 """
-depends = "$auto"
+depends = "libc6 (>= 2.34)"
 section = "utility"
 priority = "optional"
 maintainer-scripts = "builder/debian"
