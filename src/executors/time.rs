@@ -16,11 +16,25 @@ use crate::{
     events::{EventType, Events, ReferencingEvent, time::COOL_DOWN_DURATION},
 };
 
+/// Gap between executor ticks that is reported as a stall
+const STALL_WARNING: Duration = Duration::from_millis(500);
+
 /// All pending time events are persisted under this key prefix
 pub const TIMER_KEY_PREFIX: &str = "timers/";
 
 pub fn timer_key(event_id: &str) -> String {
     format!("{TIMER_KEY_PREFIX}{event_id}")
+}
+
+/// An expired repeat is not dropped, it is scheduled again from its original
+/// time definition so it keeps repeating after a missed execution or a restart
+fn rearm_repeat(event: &ReferencingEvent) -> Option<ReferencingEvent> {
+    let EventType::Repeat(t) = &event.event_type else {
+        return None;
+    };
+    let mut rearmed = event.clone();
+    rearmed.event_type = EventType::Repeat(t.clone().reset());
+    Some(rearmed)
 }
 
 /// Loads every pending time event saved by a previous run, keyed by instance id.
@@ -43,10 +57,18 @@ pub fn restore_time_events(
             database.remove(&key);
             continue;
         }
+        let mut event = event;
         if event.time_event().is_none_or(|t| t.expired(now)) {
-            info!("Removed expired event={}", event.event_id());
-            database.remove(&key);
-            continue;
+            let Some(rearmed) = rearm_repeat(&event) else {
+                info!("Removed expired event={}", event.event_id());
+                database.remove(&key);
+                continue;
+            };
+            info!("Rescheduled expired repeat event={}", event.event_id());
+            if let Err(e) = database.insert(&key, &rearmed) {
+                warn!("Unable to persist time event {key}: {e:#}");
+            }
+            event = rearmed;
         }
         debug!("Restore event {}", event.event_id());
         let event_id = key
@@ -74,7 +96,15 @@ pub fn timed_executor(
     // event names that fired recently, used to stop an event that chains back
     // into itself from firing again inside its own execution period
     let mut fired_names: HashMap<String, Instant> = HashMap::new();
+    let mut last_tick = Instant::now();
     loop {
+        // the loop normally ticks every 100ms, a long gap means the process was
+        // stalled and events may have passed their execution period meanwhile
+        let lag = last_tick.elapsed();
+        if lag > STALL_WARNING {
+            warn!("Time executor stalled for {}ms", lag.as_millis());
+        }
+        last_tick = Instant::now();
         delay_events.retain(|_, d| d.elapsed() <= COOL_DOWN_DURATION);
         fired_names.retain(|_, d| d.elapsed() <= COOL_DOWN_DURATION);
         for time_event in timer_rx.try_iter() {
@@ -148,16 +178,26 @@ pub fn timed_executor(
             delay_events.insert(event_id, Instant::now());
         }
         if timeout {
-            // cleanup old events
-            for event_id in events_to_execute
+            // cleanup old events, repeats are scheduled again instead
+            let expired: Vec<String> = events_to_execute
                 .iter()
-                .filter_map(|(id, e)| e.time_event()?.expired(now).then_some(id))
-            {
-                info!("Removed expired event={event_id}");
-                database.remove(&timer_key(event_id));
+                .filter(|(_, e)| e.time_event().is_some_and(|t| t.expired(now)))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for event_id in expired {
+                let rearmed = events_to_execute.get(&event_id).and_then(rearm_repeat);
+                if let Some(rearmed) = rearmed {
+                    info!("Rescheduled expired repeat event={event_id}");
+                    if let Err(e) = database.insert(&timer_key(&event_id), &rearmed) {
+                        warn!("Unable to persist time event id={event_id}: {e:#}");
+                    }
+                    events_to_execute.insert(event_id, rearmed);
+                } else {
+                    info!("Removed expired event={event_id}");
+                    database.remove(&timer_key(&event_id));
+                    events_to_execute.shift_remove(&event_id);
+                }
             }
-            events_to_execute
-                .retain(|_, e| !e.time_event().map(|e| e.expired(now)).unwrap_or_default());
             sleep(Duration::from_millis(100));
         }
     }
@@ -573,6 +613,44 @@ mod tests {
 
         assert!(restored.is_empty());
         assert!(store.list("timers/").is_empty());
+    }
+
+    fn expired_repeat(name: &str, event_id: &str) -> ReferencingEvent {
+        let mut event = datetime_event(now() - chrono::Duration::hours(1), name, event_id);
+        // the supplied string is what gets parsed again when the repeat is re-armed
+        event.event_type = EventType::Repeat(TimeEvent {
+            execute_time: ExecuteTime::DateTime((
+                now() - chrono::Duration::hours(1),
+                "in 1 hour".to_string(),
+            )),
+            event_id: Some(event_id.to_string()),
+        });
+        event
+    }
+
+    #[test]
+    fn test_restore_reschedules_expired_repeat() {
+        let mut store = Store::in_memory();
+        save(&mut store, &expired_repeat("test1", "test1"));
+
+        let restored = restore_time_events(&mut store, &config_events(), now());
+
+        let event = restored.get("test1").expect("repeat must be kept");
+        assert!(!event.time_event().unwrap().expired(now()));
+        assert_eq!(store.list("timers/"), vec!["timers/test1"]);
+    }
+
+    #[test]
+    fn test_executor_reschedules_expired_repeat() {
+        let (store, dir) = temp_store("expired_repeat");
+        let repeat = expired_repeat("test1", "test1");
+        let (timer_tx, _queue_rx) = spawn_executor(std::slice::from_ref(&repeat), store.clone());
+
+        timer_tx.send(repeat).unwrap();
+        sleep(Duration::from_millis(400));
+
+        assert_eq!(store.list("timers/"), vec!["timers/test1"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

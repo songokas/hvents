@@ -24,7 +24,7 @@ WINDOWS_TARGETS=(
 
 
 usage() {
-    echo "Usage: $0 {build|release_bins|release_deb|sign|release_dist}" >&2
+    echo "Usage: $0 {build|release_bins|release_deb|sign|release_dist|set_version <x.y.z>}" >&2
     exit 1
 }
 
@@ -110,12 +110,63 @@ release_dist() {
     sign
 }
 
+# Current package version from Cargo.toml
+current_version() {
+    grep -m 1 -E '^version = ' Cargo.toml | cut -d '"' -f 2
+}
 
-if [[ $# -ne 1 ]]; then
+# Bump the version in Cargo.toml, Cargo.lock, README.md and CHANGELOG.md
+set_version() {
+    local new="$1"
+    local old
+    local today
+
+    old="$(current_version)"
+    today="$(date +%F)"
+
+    if [[ ! "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "error: version must look like 1.2.3, got '$new'" >&2
+        exit 1
+    fi
+
+    if [[ "$new" == "$old" ]]; then
+        echo "error: version is already $old" >&2
+        exit 1
+    fi
+
+    if grep -q "^## \[$new\]" CHANGELOG.md; then
+        echo "error: CHANGELOG.md already has a section for $new" >&2
+        exit 1
+    fi
+
+    # only the package version line, dependencies are left alone
+    sed -i -E "0,/^version = \"$old\"/s//version = \"$new\"/" Cargo.toml
+
+    # download urls and package file names, e.g. v0.6.0/hvents_0.6.0_amd64.deb
+    sed -i -E "s#download/v$old/#download/v$new/#g; s#hvents_${old}_#hvents_${new}_#g" README.md
+
+    # release the Unreleased section under the new version
+    sed -i "s/^## \[Unreleased\]$/## [Unreleased]\n\n## [$new] - $today/" CHANGELOG.md
+
+    # refresh the hvents entry in Cargo.lock without touching other packages
+    cargo update --offline --package hvents
+
+    echo "version updated: $old -> $new"
+}
+
+
+if [[ $# -lt 1 ]]; then
     usage
 fi
 
 case "$1" in
-    build | release_bins | release_deb | sign | release_dist) "$1" ;;
+    build | release_bins | release_deb | sign | release_dist)
+        [[ $# -eq 1 ]] || usage
+        "$1"
+        ;;
+    set_version)
+        [[ $# -eq 2 ]] || usage
+        set_version "$2"
+        ;;
     *) usage ;;
 esac
