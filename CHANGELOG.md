@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
+
+### Fixed
+
+- installing or upgrading the deb package reloads systemd units, so it no longer warns that `hvents.service` changed on disk
+- installing the deb package over an existing install no longer warns that user `hvents` already exists
+
 ## [0.6.1] - 2026-12-02
 
 ### Added
