@@ -78,6 +78,7 @@ depends = "libc6 (>= 2.34)"
 section = "utility"
 priority = "optional"
 maintainer-scripts = "builder/debian"
+systemd-units = { enable = false, start = false }
 revision = ""
 assets = [
     [
@@ -93,11 +94,6 @@ assets = [
     [
         "README.md",
         "usr/share/doc/hvents/README",
-        "644",
-    ],
-    [
-        "builder/debian/service",
-        "lib/systemd/system/hvents.service",
         "644",
     ],
 ]
