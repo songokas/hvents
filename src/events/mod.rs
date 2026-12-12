@@ -178,6 +178,9 @@ pub struct StateData {
     pub count: Option<String>,
     #[serde(default)]
     pub replace: IndexMap<String, String>,
+    /// Nested values written to dotted state keys, keys and values may be paths
+    #[serde(flatten)]
+    pub values: IndexMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -705,6 +708,26 @@ mod tests {
     }
 
     #[test]
+    fn test_state_block_forms() {
+        let state = |yaml: &str| {
+            event_from_yaml(&format!("forward: {{}}\nstate:\n{yaml}"))
+                .state
+                .unwrap()
+        };
+        let old = state("  replace: {a: '1'}\n  count: k");
+        assert_eq!(old.replace.len(), 1);
+        assert_eq!(old.count.as_deref(), Some("k"));
+        assert!(old.values.is_empty());
+
+        let nested = state("  data.room:\n    power: data.power");
+        assert_eq!(nested.values["data.room"], json!({"power": "data.power"}));
+
+        let both = state("  replace: {a: '1'}\n  data.room: {power: x}");
+        assert_eq!(both.replace.len(), 1);
+        assert_eq!(both.values.len(), 1);
+    }
+
+    #[test]
     fn test_args_do_not_leak() {
         let a = event_from_yaml("forward: {}\nargs: {k: v}");
         let b = event_from_yaml("forward: {}");
@@ -760,6 +783,7 @@ mod tests {
             state: StateData {
                 count: "count_key".to_string().into(),
                 replace: IndexMap::new(),
+                values: IndexMap::new(),
             }
             .into(),
             data: Data::Json(json!({"data1": "value1"})),
@@ -799,6 +823,7 @@ mod tests {
                 replace: [("count_key".to_string(), "1".to_string())]
                     .into_iter()
                     .collect(),
+                values: IndexMap::new(),
             }
             .into(),
             data: Data::String("datavalue".to_string()),

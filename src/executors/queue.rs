@@ -30,7 +30,7 @@ use crate::{
         EventType, Events, NextEvent, ReferencingEvent,
         data::{Data, Metadata, TemplateData},
     },
-    resolve::ResolveContext,
+    resolve::{ResolveContext, flatten_state},
 };
 
 pub const STATE_KEY: &str = "queue_state";
@@ -118,6 +118,38 @@ pub fn event_executor(
                     #[cfg(not(feature = "handlebars"))]
                     let v = v.clone();
                     new_state.insert(k, v);
+                }
+                let state_changed = !new_state.is_empty();
+                state.extend(new_state);
+                if state_changed && let Err(e) = database.insert(STATE_KEY, &state) {
+                    warn!("Unable to save state {e}");
+                }
+            }
+
+            if let Some(values) = received
+                .state
+                .as_ref()
+                .map(|s| &s.values)
+                .filter(|v| !v.is_empty())
+            {
+                let tree = Value::Object(values.clone().into_iter().collect());
+                let mut new_state: IndexMap<String, String> = IndexMap::new();
+                for leaf in flatten_state(
+                    &tree,
+                    &ResolveContext {
+                        data: &received.data,
+                        args: &received.incoming_args,
+                        state: &state,
+                        metadata: &received.metadata,
+                        segments: &[],
+                    },
+                ) {
+                    match leaf {
+                        Ok((key, value)) => {
+                            new_state.insert(key, value);
+                        }
+                        Err(e) => warn!("State of event={} skipped: {e}", received.name),
+                    }
                 }
                 let state_changed = !new_state.is_empty();
                 state.extend(new_state);
@@ -707,6 +739,67 @@ c:
     }
 
     #[test]
+    fn test_nested_state_writes_only_named_leaves() {
+        let yaml = r#"
+a:
+  forward: {}
+  state:
+    data.room:
+      power: data.power
+  next_event: end
+end:
+  time: now
+"#;
+        let (reached, state) = run_chain(
+            yaml,
+            "a",
+            json!({"room": "salionas", "power": "1"}),
+            &[("salionas.temperature", "19")],
+        );
+        assert_eq!(reached.len(), 1);
+        assert_eq!(state["salionas.power"], "1");
+        assert_eq!(state["salionas.temperature"], "19");
+    }
+
+    #[test]
+    fn test_nested_state_unresolved_leaf_is_skipped() {
+        let yaml = r#"
+a:
+  forward: {}
+  state:
+    data.room:
+      power: data.missing
+      waiting: "no"
+  next_event: end
+end:
+  time: now
+"#;
+        let (reached, state) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(state["salionas.waiting"], "no");
+        assert!(!state.contains_key("salionas.power"));
+    }
+
+    #[test]
+    fn test_replace_and_nested_state_together() {
+        let yaml = r#"
+a:
+  forward: {}
+  state:
+    replace:
+      old_key: "{{ data.room }}"
+    data.room:
+      power: "1"
+  next_event: end
+end:
+  time: now
+"#;
+        let (_, state) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
+        assert_eq!(state["old_key"], "salionas");
+        assert_eq!(state["salionas.power"], "1");
+    }
+
+    #[test]
     fn test_executor() {
         let (timer_tx, timer_rx) = channel();
         let (queue_tx, queue_rx) = channel();
@@ -866,6 +959,7 @@ c:
                     "next_event".to_string() => "test3".to_string(),
                     },
                     count: None,
+                    values: Default::default(),
                 }
                 .into(),
                 next_event: NextEvent::from("test2").into(),

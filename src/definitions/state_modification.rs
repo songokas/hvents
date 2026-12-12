@@ -20,6 +20,7 @@ fn create_event(c: FieldCaptures) -> Result<ReferencingEvent, anyhow::Error> {
         state: StateData {
             count: None,
             replace: [(c.get_required("key")?, c.get_required("value")?)].into(),
+            values: Default::default(),
         }
         .into(),
         ..Default::default()
