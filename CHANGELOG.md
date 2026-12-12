@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-12
+
 ### Added
 
 - `rules` event: ordered rules with a `when` expression (`temperature > 21.5 and internal_state == "on"`), the first match decides the next event; `scope` lets expressions use bare names such as the state keys of a room

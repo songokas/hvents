@@ -1,6 +1,6 @@
 [package]
 name = "hvents"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 
 authors = ["Tomas Jakstas <tom.jakstas@gmail.com>"]

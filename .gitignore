@@ -1,6 +1,7 @@
-/target
-/events
-/data
-/config
-/events.yaml
-/dist
+target/
+events/
+data/
+config/
+events.yaml
+dist/
+planning/
