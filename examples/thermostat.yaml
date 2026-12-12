@@ -20,46 +20,32 @@ events:
 
   schedule_heating:
     repeat: in 10 minutes
-    next_event: [check_cold, check_hot]
+    next_event: decide_power
 
-  check_cold:
-    comparison:
-      all:
-        - lt:
-            state: { data.room: { temperature: 20.5 } }
-        - any:
-            - eq:
-                state: { data.room: { internal_state: "off" } }
-            - missing:
-                state: { data.room: internal_state }
-            # command was not confirmed, send it again
-            - all:
-                - eq:
-                    state: { data.room: { external_state: "off" } }
-                - eq:
-                    state: { data.room: { waiting: "yes" } }
-    next_event: can_turn_on
+  # the first rule that matches decides, bare names are the state keys of the room
+  decide_power:
+    scope: { state: data.room }
+    rules:
+      # hot: turn off if we turned it on, or if the last command is unconfirmed
+      - when: temperature > 21.5 and internal_state == "on"
+        next_event: turn_off
+      - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
+        next_event: turn_off
+      # cold: turn on unless it is on, or send again if the last command is unconfirmed
+      - when: temperature < 20.5 and internal_state != "on"
+        next_event: can_turn_on
+      - when: temperature < 20.5 and external_state == "off" and waiting == "yes"
+        next_event: can_turn_on
+
+  turn_off:
+    forward:
+    args: { body: "0", mode: "off" }
+    next_event: set_power
 
   can_turn_on:
     period: data.hours
-    next_event: set_power
     args: { body: "1", mode: "on" }
-
-  check_hot:
-    comparison:
-      all:
-        - gt:
-            state: { data.room: { temperature: 21.5 } }
-        - any:
-            - eq:
-                state: { data.room: { internal_state: "on" } }
-            - all:
-                - eq:
-                    state: { data.room: { external_state: "on" } }
-                - eq:
-                    state: { data.room: { waiting: "yes" } }
     next_event: set_power
-    args: { body: "0", mode: "off" }
 
   schedule_turn_off:
     repeat: 21:11

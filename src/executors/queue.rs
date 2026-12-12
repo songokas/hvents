@@ -968,9 +968,112 @@ b:
         let file: serde_yaml::Value =
             serde_yaml::from_str(include_str!("../../examples/thermostat.yaml")).unwrap();
         let mut events = file["events"].clone();
+        events["tick"] = serde_yaml::from_str("{forward: {}, next_event: decide_power}").unwrap();
+        serde_yaml::to_string(&events).unwrap()
+    }
+
+    /// The decisions of the thermostat as they were written with `comparison`
+    /// events before `rules` existed
+    const LEGACY_THERMOSTAT_CHECKS: &str = r#"
+check_cold:
+  comparison:
+    all:
+      - lt:
+          state: { data.room: { temperature: 20.5 } }
+      - any:
+          - eq:
+              state: { data.room: { internal_state: "off" } }
+          - missing:
+              state: { data.room: internal_state }
+          # command was not confirmed, send it again
+          - all:
+              - eq:
+                  state: { data.room: { external_state: "off" } }
+              - eq:
+                  state: { data.room: { waiting: "yes" } }
+  next_event: can_turn_on
+
+can_turn_on:
+  period: data.hours
+  next_event: set_power
+  args: { body: "1", mode: "on" }
+
+check_hot:
+  comparison:
+    all:
+      - gt:
+          state: { data.room: { temperature: 21.5 } }
+      - any:
+          - eq:
+              state: { data.room: { internal_state: "on" } }
+          - all:
+              - eq:
+                  state: { data.room: { external_state: "on" } }
+              - eq:
+                  state: { data.room: { waiting: "yes" } }
+  next_event: set_power
+  args: { body: "0", mode: "off" }
+"#;
+
+    /// The thermostat example with its decisions written as comparisons
+    fn legacy_thermostat_yaml() -> String {
+        let file: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../examples/thermostat.yaml")).unwrap();
+        let mut events = file["events"].clone();
+        let map = events.as_mapping_mut().unwrap();
+        for name in ["decide_power", "turn_off", "can_turn_on"] {
+            map.remove(name);
+        }
+        let legacy: serde_yaml::Value = serde_yaml::from_str(LEGACY_THERMOSTAT_CHECKS).unwrap();
+        for (name, event) in legacy.as_mapping().unwrap() {
+            map.insert(name.clone(), event.clone());
+        }
         events["tick"] =
             serde_yaml::from_str("{forward: {}, next_event: [check_cold, check_hot]}").unwrap();
         serde_yaml::to_string(&events).unwrap()
+    }
+
+    /// Both thermostats must end in the same state for every situation
+    fn thermostat_equivalence(temperature: &str) {
+        let (current, legacy) = (thermostat_yaml(), legacy_thermostat_yaml());
+        let data = json!({"room": "salionas", "hours": "daily"});
+        for internal in [None, Some("on"), Some("off")] {
+            for (external, waiting) in [
+                (None, None),
+                (Some("on"), Some("yes")),
+                (Some("off"), Some("yes")),
+                (Some("off"), Some("no")),
+            ] {
+                let mut state = vec![("salionas.temperature", temperature)];
+                for (key, value) in [
+                    ("salionas.internal_state", internal),
+                    ("salionas.external_state", external),
+                    ("salionas.waiting", waiting),
+                ] {
+                    if let Some(value) = value {
+                        state.push((key, value));
+                    }
+                }
+                let new = run_chain(&current, "tick", data.clone(), &state).1;
+                let old = run_chain(&legacy, "tick", data.clone(), &state).1;
+                assert_eq!(new, old, "temperature {temperature} state {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_rules_equal_old_checks_when_cold() {
+        thermostat_equivalence("19");
+    }
+
+    #[test]
+    fn test_rules_equal_old_checks_in_range() {
+        thermostat_equivalence("21");
+    }
+
+    #[test]
+    fn test_rules_equal_old_checks_when_hot() {
+        thermostat_equivalence("23");
     }
 
     fn thermostat(state: &[(&str, &str)], hours: &str) -> QueueState {
