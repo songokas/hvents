@@ -15,6 +15,15 @@ impl DaySet {
         self.0 & Self::bit(day) != 0
     }
 
+    /// The day when the set holds exactly one
+    pub fn single(self) -> Option<Weekday> {
+        if self.0.count_ones() == 1 {
+            Weekday::try_from(self.0.trailing_zeros() as u8).ok()
+        } else {
+            None
+        }
+    }
+
     fn bit(day: Weekday) -> u8 {
         1 << day.num_days_from_monday()
     }
@@ -49,6 +58,24 @@ impl DaySet {
         }
         Ok(set)
     }
+}
+
+/// Parses a whole day token such as `mon-fri`, `weekend` or `sat`
+pub fn parse_day_set(token: &str) -> Result<DaySet, ParseError> {
+    DaySet::parse(&token.trim().to_lowercase())
+}
+
+/// True when the first word of `s` is a list of days (`mon-fri`, `sat,sun`,
+/// `weekdays`), a lone day name (`monday`) is not a list
+pub fn has_day_list_prefix(s: &str) -> bool {
+    let first_word = s
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let first_segment = first_word.split([',', '-']).next().unwrap_or_default();
+    matches!(first_word.as_str(), "weekdays" | "weekend" | "daily")
+        || (first_word.contains([',', '-']) && weekday(first_segment).is_ok())
 }
 
 fn weekday(s: &str) -> Result<Weekday, ParseError> {
@@ -102,6 +129,37 @@ mod tests {
     fn split(s: &str) -> (Vec<Weekday>, &str) {
         let (set, rest) = split_day_prefix(s).unwrap().unwrap();
         (days(set), rest)
+    }
+
+    #[test]
+    fn test_single() {
+        assert_eq!(parse_day_set("sat").unwrap().single(), Some(Sat));
+        assert_eq!(parse_day_set("mon-fri").unwrap().single(), None);
+    }
+
+    #[test]
+    fn test_parse_day_set() {
+        assert!(parse_day_set("Mon,Wed").unwrap().contains(Wed));
+        assert!(parse_day_set("weekend").unwrap().contains(Sun));
+        assert_eq!(days(parse_day_set("daily").unwrap()).len(), 7);
+        for s in ["mon-xyz", "10:00", ""] {
+            assert!(parse_day_set(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_has_day_list_prefix() {
+        for s in ["mon-fri 9:00", "weekdays", "sat,sun 8:00"] {
+            assert!(has_day_list_prefix(s), "{s}");
+        }
+        for s in [
+            "monday 10:00",
+            "sat 11:00",
+            "2024-01-05 10:00",
+            "in 2 hours",
+        ] {
+            assert!(!has_day_list_prefix(s), "{s}");
+        }
     }
 
     #[test]

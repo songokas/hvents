@@ -7,7 +7,7 @@ use human_date_parser::{ParseError, ParseResult, from_human_time};
 use serde::{Deserialize, Serialize, de};
 
 use crate::config::{location, now};
-use crate::events::days::{DaySet, split_day_prefix};
+use crate::events::days::{DaySet, has_day_list_prefix, split_day_prefix};
 use crate::sun_time::sunrise;
 use crate::sun_time::sunset;
 
@@ -156,13 +156,7 @@ fn parse_day_list(s: &str) -> Result<Option<ExecuteTime>, ParseError> {
     let Some((days, rest)) = split_day_prefix(s)? else {
         return Ok(None);
     };
-    let first_word = s.split_whitespace().next().unwrap_or_default();
-    let is_list = first_word.contains([',', '-'])
-        || matches!(
-            first_word.to_lowercase().as_str(),
-            "weekdays" | "weekend" | "daily"
-        );
-    if !is_list {
+    if !has_day_list_prefix(s) {
         return Ok(None);
     }
 
