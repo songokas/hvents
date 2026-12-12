@@ -2,11 +2,12 @@ use core::str::FromStr;
 use std::fmt::Display;
 use std::time::Duration;
 
-use chrono::{DateTime, Days, Local, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use human_date_parser::{ParseError, ParseResult, from_human_time};
 use serde::{Deserialize, Serialize, de};
 
 use crate::config::{location, now};
+use crate::events::days::{DaySet, split_day_prefix};
 use crate::sun_time::sunrise;
 use crate::sun_time::sunset;
 
@@ -126,11 +127,74 @@ impl ExecuteTime {
     }
 }
 
+/// First instant on one of the `days` at the given time of day that is later
+/// than `now` plus the execution period, so a repeat that just fired is not
+/// scheduled for the same instant again
+fn next_matching(now: NaiveDateTime, days: DaySet, time: NaiveTime) -> NaiveDateTime {
+    next_matching_by(now, days, |date| date.and_time(time))
+}
+
+/// Same as `next_matching` for a time of day that depends on the date (sunrise)
+fn next_matching_by(
+    now: NaiveDateTime,
+    days: DaySet,
+    at: impl Fn(NaiveDate) -> NaiveDateTime,
+) -> NaiveDateTime {
+    let earliest = now + EXECUTION_PERIOD;
+    (0..=7)
+        .filter_map(|offset| now.date().checked_add_days(Days::new(offset)))
+        .filter(|date| days.contains(date.weekday()))
+        .map(at)
+        .find(|instant| *instant > earliest)
+        .expect("a day set always matches within a week")
+}
+
+/// Day lists (`mon-fri`, `weekdays`) are resolved to the next matching instant.
+/// Single days (`monday 10:00`) are left to the date parser.
+fn parse_day_list(s: &str) -> Result<Option<ExecuteTime>, ParseError> {
+    let invalid_value = || ParseError::InvalidFormat;
+    let Some((days, rest)) = split_day_prefix(s)? else {
+        return Ok(None);
+    };
+    let first_word = s.split_whitespace().next().unwrap_or_default();
+    let is_list = first_word.contains([',', '-'])
+        || matches!(
+            first_word.to_lowercase().as_str(),
+            "weekdays" | "weekend" | "daily"
+        );
+    if !is_list {
+        return Ok(None);
+    }
+
+    let now = now();
+    let instant = match rest {
+        "sunrise" | "sunset" => {
+            let (lat, long) = location().ok_or_else(invalid_value)?;
+            next_matching_by(now, days, |date| {
+                let event = if rest == "sunrise" {
+                    sunrise(lat, long, date)
+                } else {
+                    sunset(lat, long, date)
+                };
+                event.with_timezone(&Local).naive_local()
+            })
+        }
+        _ => match from_human_time(rest, now)? {
+            ParseResult::Time(time) => next_matching(now, days, time),
+            _ => return Err(invalid_value()),
+        },
+    };
+    Ok(Some(ExecuteTime::DateTime((instant, s.to_string()))))
+}
+
 impl FromStr for ExecuteTime {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let invalid_value = || ParseError::InvalidFormat;
+        if let Some(day_list) = parse_day_list(s)? {
+            return Ok(day_list);
+        }
         if s.contains("sunset") || s.contains("sunrise") {
             if let Some((lat, long)) = location() {
                 return parse_sunrise_sunset(s, lat, long);
@@ -258,7 +322,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Days, Duration, NaiveDate, Timelike};
+    use chrono::{Datelike, Days, Duration, NaiveDate, Timelike};
 
     use crate::config::{init_location, now};
 
@@ -269,6 +333,69 @@ mod tests {
             execute_time: "now".parse().unwrap(),
             event_id: event_id.map(str::to_string),
         }
+    }
+
+    fn dt(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f").unwrap()
+    }
+
+    #[test]
+    fn test_next_matching() {
+        let weekdays: DaySet = split_day_prefix("mon-fri 10:00").unwrap().unwrap().0;
+        let ten = NaiveTime::from_hms_opt(10, 0, 0).unwrap();
+        // 2026-12-12 is a Saturday
+        for (now, expected) in [
+            ("2026-12-12 10:00:00", "2026-12-14 10:00:00"),
+            ("2026-12-14 09:00:00", "2026-12-14 10:00:00"),
+            // just fired, must not schedule the same instant again
+            ("2026-12-14 10:00:00.2", "2026-12-15 10:00:00"),
+            ("2026-12-18 10:30:00", "2026-12-21 10:00:00"),
+        ] {
+            assert_eq!(next_matching(dt(now), weekdays, ten), dt(expected), "{now}");
+        }
+    }
+
+    #[test]
+    fn test_parse_day_list_time() {
+        let parsed: ExecuteTime = "mon-fri 10:00".parse().unwrap();
+        let ExecuteTime::DateTime((at, supplied)) = parsed else {
+            panic!("expected a datetime");
+        };
+        assert!(at.weekday().num_days_from_monday() < 5, "{at}");
+        assert_eq!(at.time(), NaiveTime::from_hms_opt(10, 0, 0).unwrap());
+        assert_eq!(supplied, "mon-fri 10:00");
+
+        assert!("monday,tuesdya 10:00".parse::<ExecuteTime>().is_err());
+        assert!("mon-fri in 2 hours".parse::<ExecuteTime>().is_err());
+    }
+
+    #[test]
+    fn test_single_day_unchanged() {
+        let parsed: ExecuteTime = "monday 10:00".parse().unwrap();
+        let ExecuteTime::DateTime((at, _)) = parsed else {
+            panic!("expected a datetime");
+        };
+        assert_eq!(at.weekday(), chrono::Weekday::Mon);
+        assert_eq!(at.time(), NaiveTime::from_hms_opt(10, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn test_day_list_reset() {
+        let reset = "mon-fri 10:00".parse::<ExecuteTime>().unwrap().reset();
+        let ExecuteTime::DateTime((at, _)) = reset else {
+            panic!("expected a datetime");
+        };
+        assert!(at.weekday().num_days_from_monday() < 5, "{at}");
+    }
+
+    #[test]
+    fn test_day_list_sunset() {
+        init_location(52.37403, 4.88969);
+        let parsed: ExecuteTime = "weekdays sunset".parse().unwrap();
+        let ExecuteTime::DateTime((at, _)) = parsed else {
+            panic!("expected a datetime");
+        };
+        assert!(at.weekday().num_days_from_monday() < 5, "{at}");
     }
 
     #[test]
