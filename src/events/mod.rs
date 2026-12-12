@@ -16,6 +16,7 @@ pub mod mqtt_unsubscribe;
 pub mod opening_hours;
 pub mod period;
 pub mod print;
+pub mod rules;
 #[cfg(all(unix, feature = "evdev"))]
 pub mod scan_code_read;
 pub mod time;
@@ -93,6 +94,7 @@ pub enum EventType {
     #[cfg(all(unix, feature = "evdev"))]
     ScanCodeRead(scan_code_read::ScanCodeReadEvent),
     Comparison(ComparisonEvent),
+    Rules(rules::RulesEvent),
 }
 
 impl Display for EventType {
@@ -124,6 +126,7 @@ impl Display for EventType {
             #[cfg(all(unix, feature = "evdev"))]
             EventType::ScanCodeRead(_) => write!(f, "scan_code_read"),
             EventType::Comparison(_) => write!(f, "comparison"),
+            EventType::Rules(_) => write!(f, "rules"),
         }
     }
 }
@@ -144,6 +147,9 @@ pub struct ReferencingEvent {
     pub data: Data,
     #[serde(default)]
     pub merge_data: MergePolicy,
+    /// Where bare names of expressions (`rules`) are read from
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub scope: rules::RulesScope,
     /// Values handed to the next event only, paths are resolved when this event runs
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub args: IndexMap<String, Value>,
@@ -166,6 +172,7 @@ impl Default for ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
+            scope: Default::default(),
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: Default::default(),
@@ -316,6 +323,7 @@ impl ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
+            scope: Default::default(),
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: true,

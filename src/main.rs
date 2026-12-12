@@ -292,6 +292,29 @@ fn validate_events(
         );
     }
 
+    for event in events.iter() {
+        let EventType::Rules(rules) = &event.event_type else {
+            continue;
+        };
+        if event.next_event.is_some() {
+            bail!(
+                "Rules event {} must not have next_event, every rule has its own",
+                event.name
+            );
+        }
+        rules
+            .validate(&event.scope, &event.name)
+            .map_err(anyhow::Error::msg)?;
+        for name in rules.0.iter().flat_map(|r| &r.next_event) {
+            if !events.has_event_by_name(name) {
+                bail!(
+                    "Event with name {name} not found, referenced in {}.rules",
+                    event.name
+                );
+            }
+        }
+    }
+
     // validate references
     for event in events.iter() {
         let Some(next_event) = &event.next_event else {
@@ -391,6 +414,29 @@ mod tests {
         assert!(error.contains("nope"), "{error}");
         validate("a: {forward: {}, next_event: [b, c]}\nb: {forward: {}}\nc: {forward: {}}")
             .unwrap();
+    }
+
+    #[test]
+    fn test_validate_rejects_bad_rules() {
+        let error = |yaml: &str| validate(yaml).unwrap_err().to_string();
+
+        let e = error("r: {rules: [{when: 'a == 1', next_event: nope}], scope: {state: x}}");
+        assert!(e.contains("nope") && e.contains("r.rules"), "{e}");
+
+        let e = error(
+            "r: {rules: [{when: 'a == 1', next_event: b}], scope: {state: x}, next_event: b}\nb: {forward: {}}",
+        );
+        assert!(e.contains("must not have next_event"), "{e}");
+
+        let e = error(
+            "r: {rules: [{when: 'a <', next_event: b}], scope: {state: x}}\nb: {forward: {}}",
+        );
+        assert!(e.contains("column 4") && e.contains("rule 1"), "{e}");
+
+        validate(
+            "r: {rules: [{when: 'a == 1', next_event: [b, c]}], scope: {state: x}}\nb: {forward: {}}\nc: {forward: {}}",
+        )
+        .unwrap();
     }
 
     #[test]

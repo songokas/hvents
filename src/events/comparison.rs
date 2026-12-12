@@ -93,6 +93,17 @@ pub enum Scope {
     State,
 }
 
+impl Scope {
+    /// The path root that reads this scope
+    pub fn root(self) -> &'static str {
+        match self {
+            Scope::Data => "data",
+            Scope::Args => "args",
+            Scope::State => "state",
+        }
+    }
+}
+
 /// Keys (literal or paths) leading to the value to compare with, per scope
 pub type Scoped = IndexMap<Scope, Value>;
 
@@ -144,12 +155,7 @@ fn entries(scoped: &Scoped, ctx: &ResolveContext, leaf_is_segment: bool) -> Opti
 }
 
 fn lookup_in(path: &(Scope, Vec<String>), ctx: &ResolveContext) -> Option<Value> {
-    let root = match path.0 {
-        Scope::Data => "data",
-        Scope::Args => "args",
-        Scope::State => "state",
-    };
-    lookup(&format!("{root}.{}", path.1.join(".")), ctx)
+    lookup(&format!("{}.{}", path.0.root(), path.1.join(".")), ctx)
 }
 
 fn compare(scoped: &Scoped, ctx: &ResolveContext, accepts: fn(Ordering) -> bool) -> bool {

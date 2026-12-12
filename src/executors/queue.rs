@@ -186,7 +186,7 @@ pub fn event_executor(
                 args: &received.incoming_args,
             };
 
-            let next_event_names: Vec<String> = match &received.next_event {
+            let mut next_event_names: Vec<String> = match &received.next_event {
                 Some(NextEvent::Template(s)) => {
                     #[cfg(feature = "handlebars")]
                     match handlebars.render_template(s, &template_data) {
@@ -212,6 +212,9 @@ pub fn event_executor(
             }
 
             trace!("Running event={} state={state:?}", received.event_id());
+
+            // set by a matching rule, merged over the args of the event
+            let mut rule_args: Option<Value> = None;
 
             match received.event_type {
                 #[cfg(feature = "rumqttc")]
@@ -574,6 +577,26 @@ pub fn event_executor(
                     }
                     continue;
                 }
+                EventType::Rules(r) => {
+                    let ctx = ResolveContext {
+                        data: &received.data,
+                        args: &received.incoming_args,
+                        state: &state,
+                        metadata: &received.metadata,
+                        segments: &[],
+                    };
+                    let Some(rule) = r.decide(&received.scope, &received.name, &ctx) else {
+                        continue;
+                    };
+                    match rule.resolved_args(&ctx) {
+                        Ok(args) => rule_args = Some(args),
+                        Err(e) => {
+                            warn!("Unable to resolve args for event={} {e}", received.name);
+                            continue;
+                        }
+                    }
+                    next_event_names = rule.next_event.clone();
+                }
                 EventType::Comparison(c) => {
                     let ctx = ResolveContext {
                         data: &received.data,
@@ -592,13 +615,16 @@ pub fn event_executor(
 
             // args are resolved where an event hands over, after its action ran,
             // events that start a chain (subscriptions, timers) get them when they fire
-            let args = match outgoing_args!(received, &received.data, &state) {
+            let mut args = match outgoing_args!(received, &received.data, &state) {
                 Ok(args) => args,
                 Err(e) => {
                     warn!("Unable to resolve args for event={} {e}", received.name);
                     continue;
                 }
             };
+            if let (Some(Value::Object(rule_args)), Value::Object(args)) = (rule_args, &mut args) {
+                args.extend(rule_args);
+            }
             send_next_event(
                 received.data,
                 received.metadata,
@@ -1069,6 +1095,75 @@ b:
             .collect();
         rooms.sort();
         assert_eq!(rooms, ["one", "two"]);
+    }
+
+    #[test]
+    fn test_rules_first_match_hands_over() {
+        let yaml = r#"
+decide:
+  rules:
+    - when: data.x == 2
+      next_event: never
+    - when: data.x == 1
+      next_event: first
+      args: {why: one, room: data.room}
+    - when: data.x == 1
+      next_event: second
+  args: {base: event, why: base}
+first: {time: now}
+second: {time: now}
+never: {time: now}
+"#;
+        let (reached, _) = run_chain(yaml, "decide", json!({"x": 1, "room": "r"}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].name, "first");
+        // the args of the event are the base, the rule wins
+        assert_eq!(
+            reached[0].incoming_args,
+            json!({"base": "event", "why": "one", "room": "r"})
+        );
+    }
+
+    #[test]
+    fn test_rules_hand_over_to_a_list() {
+        let yaml = r#"
+decide:
+  rules:
+    - when: data.x == 1
+      next_event: [a, b]
+a: {time: now}
+b: {time: now}
+"#;
+        let (reached, _) = run_chain(yaml, "decide", json!({"x": 1}), &[]);
+        let mut names: Vec<_> = reached.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn test_rules_without_a_match_stop_the_chain() {
+        let yaml = r#"
+decide:
+  scope: { state: data.room }
+  rules:
+    - when: temperature > 30
+      next_event: a
+a: {time: now}
+"#;
+        let (reached, _) = run_chain(
+            yaml,
+            "decide",
+            json!({"room": "r"}),
+            &[("r.temperature", "20")],
+        );
+        assert!(reached.is_empty());
+        let (reached, _) = run_chain(
+            yaml,
+            "decide",
+            json!({"room": "r"}),
+            &[("r.temperature", "31")],
+        );
+        assert_eq!(reached.len(), 1);
     }
 
     #[test]
