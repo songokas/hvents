@@ -5,6 +5,7 @@ pub mod api_listen;
 pub mod command;
 pub mod comparison;
 pub mod data;
+pub mod days;
 pub mod file_changed;
 pub mod file_read;
 pub mod file_watch;

@@ -1,0 +1,141 @@
+use chrono::Weekday;
+use human_date_parser::ParseError;
+use serde::{Deserialize, Serialize};
+
+/// Set of weekdays, one bit per day starting with Monday
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaySet(u8);
+
+impl DaySet {
+    pub const ALL: DaySet = DaySet(0b0111_1111);
+    const WEEKDAYS: DaySet = DaySet(0b0001_1111);
+    const WEEKEND: DaySet = DaySet(0b0110_0000);
+
+    pub fn contains(self, day: Weekday) -> bool {
+        self.0 & Self::bit(day) != 0
+    }
+
+    fn bit(day: Weekday) -> u8 {
+        1 << day.num_days_from_monday()
+    }
+
+    fn with(self, day: Weekday) -> Self {
+        DaySet(self.0 | Self::bit(day))
+    }
+
+    /// Parses `weekdays`, `weekend`, `daily` or a list of days and ranges
+    fn parse(token: &str) -> Result<Self, ParseError> {
+        match token {
+            "weekdays" => return Ok(Self::WEEKDAYS),
+            "weekend" => return Ok(Self::WEEKEND),
+            "daily" => return Ok(Self::ALL),
+            _ => {}
+        }
+
+        let mut set = DaySet(0);
+        for part in token.split(',') {
+            match part.split_once('-') {
+                Some((first, last)) => {
+                    let (mut day, last) = (weekday(first)?, weekday(last)?);
+                    set = set.with(day);
+                    // a range may wrap around the end of the week (fri-mon)
+                    while day != last {
+                        day = day.succ();
+                        set = set.with(day);
+                    }
+                }
+                None => set = set.with(weekday(part)?),
+            }
+        }
+        Ok(set)
+    }
+}
+
+fn weekday(s: &str) -> Result<Weekday, ParseError> {
+    s.parse().map_err(|_| ParseError::InvalidFormat)
+}
+
+/// Splits an optional weekday prefix (`mon-fri`, `mon,wed`, `weekend`, `sat`)
+/// from a time expression
+///
+/// A first word only counts as a prefix when it starts with a day name or is a
+/// keyword, so dates like `2024-01-05` are left alone. Once it looks like a
+/// prefix any mistake in it is an error instead of a silent fallback.
+pub fn split_day_prefix(s: &str) -> Result<Option<(DaySet, &str)>, ParseError> {
+    let s = s.trim();
+    let (token, rest) = s.split_once(char::is_whitespace).unwrap_or((s, ""));
+    let token_lower = token.to_lowercase();
+
+    let first_segment = token_lower.split([',', '-']).next().unwrap_or_default();
+    let is_prefix = matches!(token_lower.as_str(), "weekdays" | "weekend" | "daily")
+        || weekday(first_segment).is_ok();
+    if !is_prefix {
+        return Ok(None);
+    }
+
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err(ParseError::InvalidFormat);
+    }
+    Ok(Some((DaySet::parse(&token_lower)?, rest)))
+}
+
+#[cfg(test)]
+mod tests {
+    use Weekday::*;
+
+    use super::*;
+
+    fn days(set: DaySet) -> Vec<Weekday> {
+        [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+            .into_iter()
+            .filter(|d| set.contains(*d))
+            .collect()
+    }
+
+    fn split(s: &str) -> (Vec<Weekday>, &str) {
+        let (set, rest) = split_day_prefix(s).unwrap().unwrap();
+        (days(set), rest)
+    }
+
+    #[test]
+    fn test_split_day_prefix_forms() {
+        assert_eq!(
+            split("mon-fri 10:00"),
+            (vec![Mon, Tue, Wed, Thu, Fri], "10:00")
+        );
+        assert_eq!(split("Mon,Wed,fri 9:00"), (vec![Mon, Wed, Fri], "9:00"));
+        assert_eq!(
+            split("weekdays 8:00"),
+            (vec![Mon, Tue, Wed, Thu, Fri], "8:00")
+        );
+        assert_eq!(split("weekend 8:00"), (vec![Sat, Sun], "8:00"));
+        assert_eq!(split("daily 8:00").0.len(), 7);
+        assert_eq!(split("sat 11:00"), (vec![Sat], "11:00"));
+        assert_eq!(split("monday 11:00"), (vec![Mon], "11:00"));
+        assert_eq!(split("fri-mon 7:00"), (vec![Mon, Fri, Sat, Sun], "7:00"));
+        assert_eq!(
+            split("weekdays   sunset"),
+            (vec![Mon, Tue, Wed, Thu, Fri], "sunset")
+        );
+    }
+
+    #[test]
+    fn test_split_day_prefix_none() {
+        for s in ["10:00", "in 2 hours", "2024-01-05 10:00", "tomorrow"] {
+            assert!(split_day_prefix(s).unwrap().is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_split_day_prefix_invalid() {
+        for s in [
+            "monday,tuesdya 10:00",
+            "mon-xyz 10:00",
+            "mon,,fri 10:00",
+            "mon-fri",
+        ] {
+            assert!(split_day_prefix(s).is_err(), "{s}");
+        }
+    }
+}
