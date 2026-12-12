@@ -53,16 +53,16 @@ pub fn event_executor(
     let send_next_event = |data: Data,
                            metadata: Metadata,
                            args: Value,
-                           next_event_name: Option<String>,
+                           next_event_names: Vec<String>,
                            event_id_suffix: Option<String>| {
-        let Some(ref_event) = next_event_name else {
-            return;
-        };
-        if let Some(mut event_to_execute) = events.get_event_by_name(&ref_event) {
-            event_to_execute.merge(data);
-            event_to_execute.metadata.merge(metadata);
-            event_to_execute.incoming_args = args;
-            if let Some(event_id) = event_id_suffix {
+        for ref_event in next_event_names {
+            let Some(mut event_to_execute) = events.get_event_by_name(&ref_event) else {
+                continue;
+            };
+            event_to_execute.merge(data.clone());
+            event_to_execute.metadata.merge(metadata.clone());
+            event_to_execute.incoming_args = args.clone();
+            if let Some(event_id) = &event_id_suffix {
                 event_to_execute.overwrite_event_id(format!("{ref_event}_{event_id}"));
             }
             debug!("Queue next event={}", event_to_execute.event_id());
@@ -179,24 +179,24 @@ pub fn event_executor(
                 }
             };
 
-            let next_event_name = match &received.next_event {
+            let next_event_names: Vec<String> = match &received.next_event {
                 Some(NextEvent::Template(s)) => {
                     #[cfg(feature = "handlebars")]
                     match handlebars.render_template(s, &template_data) {
-                        Ok(s) => Some(s.trim().to_string()),
+                        Ok(s) => vec![s.trim().to_string()],
                         Err(e) => {
                             error!("Failed to render event template {e}");
-                            None
+                            Vec::new()
                         }
                     }
                     #[cfg(not(feature = "handlebars"))]
-                    Some(s.clone())
+                    vec![s.clone()]
                 }
-                Some(NextEvent::Name(s)) => Some(s.clone()),
-                None => None,
+                Some(next_event) => next_event.names().to_vec(),
+                None => Vec::new(),
             };
 
-            if next_event_name.as_ref() == Some(&received.name) {
+            if next_event_names.contains(&received.name) {
                 warn!(
                     "Current event={} and next event must not be the same event. Ignoring",
                     received.name
@@ -337,7 +337,7 @@ pub fn event_executor(
                                             received.data,
                                             received.metadata,
                                             outgoing_args,
-                                            next_event_name,
+                                            next_event_names,
                                             None,
                                         );
                                     }
@@ -496,7 +496,7 @@ pub fn event_executor(
                                     received.data,
                                     received.metadata,
                                     outgoing_args,
-                                    next_event_name,
+                                    next_event_names,
                                     None,
                                 );
                             }
@@ -525,7 +525,7 @@ pub fn event_executor(
                             data,
                             Metadata::default(),
                             outgoing_args.clone(),
-                            next_event_name.clone(),
+                            next_event_names.clone(),
                             format!("{i}").into(),
                         );
                     }
@@ -551,7 +551,7 @@ pub fn event_executor(
                 received.data,
                 received.metadata,
                 outgoing_args,
-                next_event_name,
+                next_event_names,
                 None,
             );
         }
@@ -804,6 +804,68 @@ end:
         let (_, state) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
         assert_eq!(state["old_key"], "salionas");
         assert_eq!(state["salionas.power"], "1");
+    }
+
+    #[test]
+    fn test_next_event_list_fans_out() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {k: v}
+  next_event: [b, c]
+b:
+  time: now
+c:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({"x": 1}), &[]);
+        let mut names: Vec<_> = reached.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["b", "c"]);
+        for event in &reached {
+            assert_eq!(event.incoming_args, json!({"k": "v"}));
+            assert_eq!(event.data, json!({"x": 1}));
+        }
+    }
+
+    #[test]
+    fn test_fan_out_gates_independently() {
+        let yaml = r#"
+a:
+  forward: {}
+  next_event: [fails, passes]
+fails:
+  comparison:
+    eq: {state: {x: "2"}}
+  next_event: from_fails
+passes:
+  comparison:
+    eq: {state: {x: "1"}}
+  next_event: from_passes
+from_fails:
+  time: now
+from_passes:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[("x", "1")]);
+        let names: Vec<_> = reached.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["from_passes"]);
+    }
+
+    #[test]
+    fn test_single_next_event_and_template_still_work() {
+        let yaml = r#"
+a:
+  forward: {}
+  next_event_template: "{{ data.target }}"
+b:
+  time: now
+c:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({"target": "c"}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].name, "c");
     }
 
     #[test]

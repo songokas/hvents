@@ -294,14 +294,19 @@ fn validate_events(
 
     // validate references
     for event in events.iter() {
-        let Some(NextEvent::Name(name)) = &event.next_event else {
+        let Some(next_event) = &event.next_event else {
             continue;
         };
-        if !events.has_event_by_name(name) {
-            bail!(
-                "Event with name {name} not found, referenced in {}.event",
-                event.name
-            );
+        if matches!(next_event, NextEvent::Names(names) if names.is_empty()) {
+            bail!("next_event of {} must not be an empty list", event.name);
+        }
+        for name in next_event.names() {
+            if !events.has_event_by_name(name) {
+                bail!(
+                    "Event with name {name} not found, referenced in {}.event",
+                    event.name
+                );
+            }
         }
     }
 
@@ -364,4 +369,35 @@ fn validate_events(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hvents::events::EventMap;
+
+    use super::*;
+
+    fn validate(yaml: &str) -> anyhow::Result<()> {
+        let map: EventMap = serde_yaml::from_str(yaml).unwrap();
+        let events = Events::default().merge(map);
+        validate_events(&events, &Vec::new(), &IndexMap::new(), &IndexMap::new())
+    }
+
+    #[test]
+    fn test_validate_checks_every_next_event_name() {
+        let error = validate("a: {forward: {}, next_event: [b, nope]}\nb: {forward: {}}")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("nope"), "{error}");
+        validate("a: {forward: {}, next_event: [b, c]}\nb: {forward: {}}\nc: {forward: {}}")
+            .unwrap();
+    }
+
+    #[test]
+    fn test_validate_rejects_an_empty_next_event_list() {
+        let error = validate("a: {forward: {}, next_event: []}")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("empty list"), "{error}");
+    }
 }

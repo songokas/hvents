@@ -184,12 +184,59 @@ pub struct StateData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-
+#[serde(try_from = "RawNextEvent")]
 pub enum NextEvent {
     #[serde(rename = "next_event")]
     Name(EventName),
+    /// Every event in the list gets the same data and args
+    #[serde(rename = "next_event")]
+    Names(Vec<EventName>),
     #[serde(rename = "next_event_template")]
     Template(String),
+}
+
+/// How a next event is written in the configuration
+#[derive(Deserialize)]
+enum RawNextEvent {
+    #[serde(rename = "next_event")]
+    Name(NameOrNames),
+    #[serde(rename = "next_event_template")]
+    Template(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum NameOrNames {
+    One(EventName),
+    Many(Vec<EventName>),
+}
+
+impl TryFrom<RawNextEvent> for NextEvent {
+    type Error = String;
+
+    fn try_from(raw: RawNextEvent) -> Result<Self, Self::Error> {
+        Ok(match raw {
+            RawNextEvent::Template(t) => NextEvent::Template(t),
+            RawNextEvent::Name(NameOrNames::One(name)) => NextEvent::Name(name),
+            // an empty list is kept and rejected when the events are validated, a
+            // parse error here would silently turn into "no next event"
+            RawNextEvent::Name(NameOrNames::Many(mut names)) => match names.len() {
+                1 => NextEvent::Name(names.remove(0)),
+                _ => NextEvent::Names(names),
+            },
+        })
+    }
+}
+
+impl NextEvent {
+    /// Names of the events that follow, a template is not known before it runs
+    pub fn names(&self) -> &[EventName] {
+        match self {
+            NextEvent::Name(name) => std::slice::from_ref(name),
+            NextEvent::Names(names) => names,
+            NextEvent::Template(_) => &[],
+        }
+    }
 }
 
 impl Deref for NextEvent {
@@ -198,6 +245,7 @@ impl Deref for NextEvent {
     fn deref(&self) -> &Self::Target {
         match self {
             NextEvent::Name(s) => s.deref(),
+            NextEvent::Names(names) => names.first().map(String::as_str).unwrap_or("unknown"),
             NextEvent::Template(_) => "unknown",
         }
     }
@@ -259,10 +307,10 @@ impl ReferencingEvent {
         }
     }
 
-    fn generated(name: &str, template: String) -> ReferencingEvent {
+    fn generated(name: &str, next_event: NextEvent) -> ReferencingEvent {
         Self {
             name: format!("generated_from_{name}"),
-            next_event: NextEvent::Template(template).into(),
+            next_event: next_event.into(),
             event_type: EventType::Forward,
             metadata: Default::default(),
             state: Default::default(),
@@ -342,8 +390,8 @@ impl Events {
         // generate a new pass event since next event is unknown and only event executor
         // knows how to handle it
         match &event.next_event {
-            Some(NextEvent::Template(s)) => {
-                ReferencingEvent::generated(&event.name, s.clone()).into()
+            Some(next @ (NextEvent::Template(_) | NextEvent::Names(_))) => {
+                ReferencingEvent::generated(&event.name, next.clone()).into()
             }
             Some(NextEvent::Name(s)) => self.0.get(s.as_str()).cloned(),
             None => None,
@@ -389,9 +437,17 @@ impl Events {
     pub fn merge_with_prefix(mut self, events: EventMap, prefix: &str) -> Self {
         self.0.extend(events.into_iter().map(|(name, mut event)| {
             event.name = format!("{prefix}_{name}");
-            if let Some(NextEvent::Name(name)) = event.next_event {
-                event.next_event = NextEvent::Name(format!("{prefix}_{name}")).into()
-            }
+            event.next_event = match event.next_event {
+                Some(NextEvent::Name(name)) => NextEvent::Name(format!("{prefix}_{name}")).into(),
+                Some(NextEvent::Names(names)) => NextEvent::Names(
+                    names
+                        .into_iter()
+                        .map(|name| format!("{prefix}_{name}"))
+                        .collect(),
+                )
+                .into(),
+                other => other,
+            };
             event
         }));
         self
@@ -725,6 +781,58 @@ mod tests {
         let both = state("  replace: {a: '1'}\n  data.room: {power: x}");
         assert_eq!(both.replace.len(), 1);
         assert_eq!(both.values.len(), 1);
+    }
+
+    #[test]
+    fn test_next_event_forms() {
+        let next = |yaml: &str| event_from_yaml(&format!("forward: {{}}\n{yaml}")).next_event;
+        assert!(matches!(next("next_event: a"), Some(NextEvent::Name(n)) if n == "a"));
+        assert!(matches!(next("next_event: [a, b]"), Some(NextEvent::Names(n)) if n == ["a", "b"]));
+        assert!(matches!(next("next_event: [a]"), Some(NextEvent::Name(n)) if n == "a"));
+        assert!(matches!(
+            next("next_event_template: '{{x}}'"),
+            Some(NextEvent::Template(_))
+        ));
+        assert!(next("").is_none());
+        assert!(matches!(next("next_event: []"), Some(NextEvent::Names(n)) if n.is_empty()));
+    }
+
+    #[test]
+    fn test_next_event_list_serialises_as_next_event() {
+        let event = event_from_yaml("forward: {}\nnext_event: [a, b]");
+        let yaml = serde_yaml::to_string(&event).unwrap();
+        assert!(yaml.contains("next_event:"), "{yaml}");
+        let again: ReferencingEvent = serde_yaml::from_str(&yaml).unwrap();
+        assert!(matches!(again.next_event, Some(NextEvent::Names(n)) if n == ["a", "b"]));
+    }
+
+    #[test]
+    fn test_get_next_event_for_a_list_is_a_forward_to_the_list() {
+        let mut map = EventMap::new();
+        map.insert(
+            "a".to_string(),
+            event_from_yaml("forward: {}\nnext_event: [b, c]"),
+        );
+        let events = Events::default().merge(map);
+        let source = events.get_event_by_name("a").unwrap();
+
+        let next = events.get_next_event(&source).unwrap();
+
+        assert!(matches!(next.event_type, EventType::Forward));
+        assert!(next.pass_args);
+        assert!(matches!(next.next_event, Some(NextEvent::Names(n)) if n == ["b", "c"]));
+    }
+
+    #[test]
+    fn test_merge_with_prefix_list() {
+        let mut map = EventMap::new();
+        map.insert(
+            "a".to_string(),
+            event_from_yaml("forward: {}\nnext_event: [b, c]"),
+        );
+        let events = Events::default().merge_with_prefix(map, "p");
+        let event = events.get_event_by_name("p_a").unwrap();
+        assert!(matches!(event.next_event, Some(NextEvent::Names(n)) if n == ["p_b", "p_c"]));
     }
 
     #[test]
