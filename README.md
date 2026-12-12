@@ -383,6 +383,14 @@ period:
     to: 22:00
 ```
 
+Give `to` a day as well to allow one period that spans days, including the nights in between. Both `from` and `to` need a single day. The period repeats every week and may wrap over Sunday
+
+```yaml
+period:
+  from: mon 10:00
+  to: fri 20:00
+```
+
 A period that crosses midnight belongs to the day it starts on: `from: fri 22:00`, `to: 3:00` includes Saturday 00:00 to 03:00. Days require clock times in `from` and `to`
 
 ### Execute command

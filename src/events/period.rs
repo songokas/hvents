@@ -1,6 +1,6 @@
 use std::{fmt, time::Duration};
 
-use chrono::{Datelike, Days, NaiveDateTime};
+use chrono::{Datelike, Days, NaiveDateTime, Timelike, Weekday};
 use human_date_parser::ParseError;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -43,6 +43,9 @@ impl fmt::Display for PeriodEvent {
                 write!(f, "; ")?;
             }
             write!(f, "from={} to={}", p.from, p.to)?;
+            if let Some(to_day) = p.to_day {
+                write!(f, " to_day={to_day}")?;
+            }
             if p.days != DaySet::ALL {
                 write!(f, " days={:?}", p.days)?;
             }
@@ -88,6 +91,10 @@ impl<'de> Deserialize<'de> for PeriodEvent {
 #[serde(try_from = "RawPeriod")]
 pub struct ExecutionPeriod {
     pub days: DaySet,
+    /// Day `to` falls on when the period spans days (`mon 10:00` to `fri 20:00`),
+    /// `days` is then the single day of `from`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_day: Option<Weekday>,
     pub from: ExecuteTime,
     pub to: ExecuteTime,
 }
@@ -111,30 +118,47 @@ impl ExecutionPeriod {
     pub fn new(from: ExecuteTime, to: ExecuteTime) -> Self {
         Self {
             days: DaySet::ALL,
+            to_day: None,
             from,
             to,
         }
     }
 
-    /// `from` may start with days (`mon-fri 9:00`) which `to` inherits. Days
-    /// require clock times as they are compared against the time of day.
+    /// `from` may start with days (`mon-fri 9:00`) which `to` inherits for a
+    /// window on each of those days. A single day in both (`mon 10:00` to
+    /// `fri 20:00`) makes one period spanning from the first to the second.
+    /// Days require clock times.
     pub fn parse(from: &str, to: &str) -> Result<Self, ParseError> {
         let (days, from) = match split_day_prefix(from)? {
             Some((days, rest)) => (Some(days), rest),
             None => (None, from),
         };
-        if split_day_prefix(to)?.is_some() {
-            return Err(ParseError::InvalidFormat);
-        }
+        let (to_days, to) = match split_day_prefix(to)? {
+            Some((days, rest)) => (Some(days), rest),
+            None => (None, to),
+        };
 
         let (from, to): (ExecuteTime, ExecuteTime) = (from.parse()?, to.parse()?);
         let clock_times = matches!((&from, &to), (ExecuteTime::Time(_), ExecuteTime::Time(_)));
-        if days.is_some() && !clock_times {
+        if (days.is_some() || to_days.is_some()) && !clock_times {
             return Err(ParseError::InvalidFormat);
         }
 
+        let to_day = match to_days {
+            None => None,
+            Some(to_days) => {
+                // spanning needs exactly one day on each side
+                let from_is_single = days.and_then(DaySet::single).is_some();
+                match (from_is_single, to_days.single()) {
+                    (true, Some(day)) => Some(day),
+                    _ => return Err(ParseError::InvalidFormat),
+                }
+            }
+        };
+
         Ok(Self {
             days: days.unwrap_or(DaySet::ALL),
+            to_day,
             from,
             to,
         })
@@ -145,6 +169,10 @@ impl ExecutionPeriod {
         else {
             return self.from.lte(now) && self.to.gt(now);
         };
+
+        if let Some(to_day) = self.to_day {
+            return self.spans(now, to_day, *from, *to);
+        }
 
         let time = now.time();
         let today = self.days.contains(now.weekday());
@@ -157,6 +185,29 @@ impl ExecutionPeriod {
             (today && time >= *from) || (yesterday && time < *to)
         } else {
             today && time >= *from && time < *to
+        }
+    }
+
+    /// Position inside the week decides, so the period can wrap over Sunday
+    fn spans(
+        &self,
+        now: NaiveDateTime,
+        to_day: Weekday,
+        from: chrono::NaiveTime,
+        to: chrono::NaiveTime,
+    ) -> bool {
+        let position = |day: Weekday, time: chrono::NaiveTime| {
+            day.num_days_from_monday() * 86_400 + time.num_seconds_from_midnight()
+        };
+        let Some(from_day) = self.days.single() else {
+            return false;
+        };
+        let (start, end) = (position(from_day, from), position(to_day, to));
+        let now = position(now.weekday(), now.time());
+        if start <= end {
+            now >= start && now < end
+        } else {
+            now >= start || now < end
         }
     }
 }
@@ -221,10 +272,47 @@ mod tests {
     }
 
     #[test]
+    fn test_period_spanning_days() {
+        let event: PeriodEvent = serde_yaml::from_str("from: mon 10:00\nto: fri 20:00").unwrap();
+        // 2026-12-14 is a Monday
+        for (now, expected) in [
+            ("2026-12-14 09:59:00", false),
+            ("2026-12-14 10:00:00", true),
+            // the nights in between belong to the period
+            ("2026-12-16 03:00:00", true),
+            ("2026-12-18 19:59:00", true),
+            ("2026-12-18 20:00:00", false),
+            ("2026-12-19 12:00:00", false),
+            ("2026-12-20 12:00:00", false),
+        ] {
+            assert_eq!(event.is_within_period(dt(now)), expected, "{now}");
+        }
+    }
+
+    #[test]
+    fn test_period_spanning_days_wraps_the_week() {
+        let event: PeriodEvent = serde_yaml::from_str("from: fri 20:00\nto: mon 8:00").unwrap();
+        for (now, expected) in [
+            ("2026-12-18 19:59:00", false),
+            ("2026-12-18 20:00:00", true),
+            ("2026-12-19 12:00:00", true),
+            ("2026-12-21 07:59:00", true),
+            ("2026-12-21 08:00:00", false),
+            ("2026-12-23 12:00:00", false),
+        ] {
+            assert_eq!(event.is_within_period(dt(now)), expected, "{now}");
+        }
+    }
+
+    #[test]
     fn test_period_day_prefix_errors() {
         for yaml in [
             "from: mon-fri tomorrow\nto: 22:00",
-            "from: mon 9:00\nto: tue 22:00",
+            // a day in `to` needs a single day in `from`, and clock times
+            "from: mon-fri 10:00\nto: fri 20:00",
+            "from: 10:00\nto: fri 20:00",
+            "from: mon 10:00\nto: mon-fri 20:00",
+            "from: mon 10:00\nto: fri tomorrow",
         ] {
             assert!(serde_yaml::from_str::<PeriodEvent>(yaml).is_err(), "{yaml}");
         }
