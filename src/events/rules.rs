@@ -60,6 +60,8 @@ impl Rule {
     }
 }
 
+const KEYWORDS: [&str; 6] = ["and", "or", "not", "true", "false", "null"];
+
 fn is_root(name: &str) -> bool {
     let first = name.split('.').next().unwrap_or_default();
     ROOTS.contains(&first)
@@ -81,6 +83,14 @@ impl RulesEvent {
                 return Err(format!(
                     "rules event {event_name} rule {number} needs a next_event"
                 ));
+            }
+            for name in expression.names() {
+                let lower = name.to_lowercase();
+                if name != lower && KEYWORDS.contains(&lower.as_str()) {
+                    return Err(format!(
+                        "rules event {event_name} rule {number}: {name} is read as a name, keywords are written in lower case: {lower}"
+                    ));
+                }
             }
             if scope.is_empty()
                 && let Some(name) = expression.names().into_iter().find(|n| !is_root(n))
@@ -250,6 +260,25 @@ rules:
 
         let e = error("rules: [{when: 'temperature < 1', next_event: b}]");
         assert!(e.contains("temperature") && e.contains("scope"), "{e}");
+    }
+
+    #[test]
+    fn test_validate_keywords_in_the_wrong_case() {
+        for name in ["True", "FALSE", "Null", "AND", "Or", "Not"] {
+            let doc = rules(&format!(
+                "scope: {{state: x}}\nrules: [{{when: 'power == {name}', next_event: b}}]"
+            ));
+            let error = doc.rules.validate(&doc.scope, "decide").unwrap_err();
+            assert!(
+                error.contains(name) && error.contains("lower case"),
+                "{error}"
+            );
+        }
+        // names that only contain a keyword are fine
+        let doc = rules(
+            "scope: {state: x}\nrules: [{when: 'android == 1 and truth == 1', next_event: b}]",
+        );
+        doc.rules.validate(&doc.scope, "decide").unwrap();
     }
 
     #[test]

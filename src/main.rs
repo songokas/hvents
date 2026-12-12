@@ -306,6 +306,12 @@ fn validate_events(
             .validate(&event.scope, &event.name)
             .map_err(anyhow::Error::msg)?;
         for name in rules.0.iter().flat_map(|r| &r.next_event) {
+            if *name == event.name {
+                bail!(
+                    "Rules event {} sends to itself, a rule must not target its own event",
+                    event.name
+                );
+            }
             if !events.has_event_by_name(name) {
                 bail!(
                     "Event with name {name} not found, referenced in {}.rules",
@@ -437,6 +443,15 @@ mod tests {
             "r: {rules: [{when: 'a == 1', next_event: [b, c]}], scope: {state: x}}\nb: {forward: {}}\nc: {forward: {}}",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn test_validate_rejects_a_rule_that_targets_its_own_event() {
+        let e =
+            validate("r: {rules: [{when: 'data.x == 1', next_event: [a, r]}]}\na: {forward: {}}")
+                .unwrap_err()
+                .to_string();
+        assert!(e.contains("itself") && e.contains("r"), "{e}");
     }
 
     #[test]

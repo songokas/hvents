@@ -487,6 +487,11 @@ impl Events {
     pub fn merge_with_prefix(mut self, events: EventMap, prefix: &str) -> Self {
         self.0.extend(events.into_iter().map(|(name, mut event)| {
             event.name = format!("{prefix}_{name}");
+            if let EventType::Rules(rules::RulesEvent(rules)) = &mut event.event_type {
+                for name in rules.iter_mut().flat_map(|r| r.next_event.iter_mut()) {
+                    *name = format!("{prefix}_{name}");
+                }
+            }
             event.next_event = match event.next_event {
                 Some(NextEvent::Name(name)) => NextEvent::Name(format!("{prefix}_{name}")).into(),
                 Some(NextEvent::Names(names)) => NextEvent::Names(
@@ -871,6 +876,24 @@ mod tests {
         assert!(matches!(next.event_type, EventType::Forward));
         assert!(next.pass_args);
         assert!(matches!(next.next_event, Some(NextEvent::Names(n)) if n == ["b", "c"]));
+    }
+
+    #[test]
+    fn test_merge_with_prefix_renames_rule_targets() {
+        let mut map = EventMap::new();
+        map.insert(
+            "r".to_string(),
+            event_from_yaml(
+                "rules: [{when: 'data.x == 1', next_event: [b, c]}, {when: 'data.x == 2', next_event: d}]",
+            ),
+        );
+        let events = Events::default().merge_with_prefix(map, "p");
+        let event = events.get_event_by_name("p_r").unwrap();
+        let EventType::Rules(rules) = event.event_type else {
+            panic!("expected a rules event");
+        };
+        assert_eq!(rules.0[0].next_event, ["p_b", "p_c"]);
+        assert_eq!(rules.0[1].next_event, ["p_d"]);
     }
 
     #[test]
