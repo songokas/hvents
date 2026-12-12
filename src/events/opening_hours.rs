@@ -104,11 +104,15 @@ fn parse_window(w: &str) -> Result<HoursWindow, String> {
         let to_day = to_days
             .single()
             .ok_or("a span needs a single day before the second time")?;
+        let to = parse_time(to_rest)?;
+        if (from_day, from) == (to_day, to) {
+            return Err("start and end are the same".to_string());
+        }
         return Ok(HoursWindow::Span {
             from_day,
             from,
             to_day,
-            to: parse_time(to_rest)?,
+            to,
         });
     }
 
@@ -168,6 +172,7 @@ mod tests {
             ";",
             "mon-fri 10:00-fri 20:00",
             "mon-fri 9:00-9:00",
+            "mon 10:00-mon 10:00",
             "25:00-26:00",
             "mon-xyz 9:00-10:00",
             "9:00",
