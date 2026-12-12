@@ -438,14 +438,14 @@ Apply comparison and if it matches execute next event. For several conditions [r
 comparison:
   lt:
     state:
-      salionas:
+      sitting_room:
         temperature: 20.5
 ```
 
 - operators: `eq`, `ne`, `lt`, `gt`, `lte`, `gte` compare numbers when both sides are numbers, text otherwise
-- `missing` is true when the key is not set: `missing: {state: {salionas: internal_state}}`
+- `missing` is true when the key is not set: `missing: {state: {sitting_room: internal_state}}`
 - `all` and `any` combine conditions, an empty list does not match
-- scopes are `state`, `data` and `args`, nested keys are joined with dots (`state.salionas.temperature` is the state key `salionas.temperature`)
+- scopes are `state`, `data` and `args`, nested keys are joined with dots (`state.sitting_room.temperature` is the state key `sitting_room.temperature`)
 - a key can be a [path](#paths-and-args), `data.room` is replaced by the room in the data, and the value can be a path too to compare two values
 - a key that is not set never matches, except for `missing`
 
@@ -494,7 +494,7 @@ decide_power:
 - numbers are compared as numbers, also when they are stored as text in the state (`"9" < 15`), everything else as text
 - a name that is not set is `null`: `null == null` is true, `x != "on"` is true, `<` and `>` with `null` are false
 - `and` and `or` stop as soon as the answer is known
-- a name is a [path](#paths-and-args) (`data.room`, `state.salionas.temperature`) or, with a `scope`, a key read from it:
+- a name is a [path](#paths-and-args) (`data.room`, `state.sitting_room.temperature`) or, with a `scope`, a key read from it:
   `scope: { state: data.room }` reads `temperature` as the state key `<room>.temperature`, `scope: { data: payload }` reads from the
   data under `payload`. Without a `scope` every name has to be a path
 - `when` has to be true or false, anything else is logged and the rule does not match
@@ -578,7 +578,7 @@ A string is a path when it is, or starts with, one of these followed by a dot
 
 - `data` - the event data, `data.room` reads the field `room` of JSON data
 - `args` - values handed over by the previous event
-- `state` - the state, `state.salionas.temperature` is the state key `salionas.temperature`
+- `state` - the state, `state.sitting_room.temperature` is the state key `sitting_room.temperature`
 - `segments` - the parts of the mqtt topic or api url, `segments.1` is the second one
 - `metadata`
 
@@ -628,7 +628,7 @@ save_power:
       waiting: "no"
 ```
 
-writes `salionas.external_state` and `salionas.waiting` for the room in the data. `replace` and `count` work as before.
+writes `sitting_room.external_state` and `sitting_room.waiting` for the room in the data. `replace` and `count` work as before.
 
 ### Period from the data
 
@@ -640,7 +640,7 @@ can_turn_on:
   next_event: turn_on
 ```
 
-with data `{room: vaiku, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00"}`. A value that is missing or not valid stops the event.
+with data `{room: children, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00"}`. A value that is missing or not valid stops the event.
 
 See [examples/thermostat.yaml](examples/thermostat.yaml) for all of it used together.
 
