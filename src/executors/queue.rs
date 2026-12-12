@@ -29,11 +29,32 @@ use crate::{
     events::{
         EventType, Events, NextEvent, ReferencingEvent,
         data::{Data, Metadata, TemplateData},
+        resolve_declared_args,
     },
     resolve::{ResolveContext, flatten_state},
 };
 
 pub const STATE_KEY: &str = "queue_state";
+
+/// The args an event hands to the next one, resolved against its data after
+/// its action ran. Takes the fields of the event so threads that own parts of
+/// it can use it.
+macro_rules! outgoing_args {
+    ($event:expr, $data:expr, $state:expr) => {
+        resolve_declared_args(
+            &$event.args,
+            $event.pass_args,
+            &$event.incoming_args,
+            &ResolveContext {
+                data: $data,
+                args: &$event.incoming_args,
+                state: $state,
+                metadata: &$event.metadata,
+                segments: &[],
+            },
+        )
+    };
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn event_executor(
@@ -165,27 +186,6 @@ pub fn event_executor(
                 args: &received.incoming_args,
             };
 
-            // resolved only where an event hands over to the next one, events that
-            // start a chain (subscriptions, timers) get their args when they fire
-            let outgoing_args = received.resolve_args(&ResolveContext {
-                data: &received.data,
-                args: &received.incoming_args,
-                state: &state,
-                metadata: &received.metadata,
-                segments: &[],
-            });
-            macro_rules! args_or_skip {
-                () => {
-                    match outgoing_args {
-                        Ok(args) => args,
-                        Err(e) => {
-                            warn!("Unable to resolve args for event={} {e}", received.name);
-                            continue 'main;
-                        }
-                    }
-                };
-            }
-
             let next_event_names: Vec<String> = match &received.next_event {
                 Some(NextEvent::Template(s)) => {
                     #[cfg(feature = "handlebars")]
@@ -305,7 +305,7 @@ pub fn event_executor(
                 }
                 #[cfg(feature = "reqwest")]
                 EventType::ApiCall(mut e) => {
-                    let outgoing_args = args_or_skip!();
+                    let state_snapshot = state.clone();
                     if let Some(client) = client_pool.get(&e.pool_id) {
                         #[cfg(feature = "handlebars")]
                         match handlebars.render_template(&e.url, &template_data) {
@@ -341,13 +341,23 @@ pub fn event_executor(
                                     Ok((d, m)) => {
                                         received.data.merge_with_policy(d, received.merge_data);
                                         received.metadata.merge(m);
-                                        send_next_event(
-                                            received.data,
-                                            received.metadata,
-                                            outgoing_args,
-                                            next_event_names,
-                                            None,
-                                        );
+                                        match outgoing_args!(
+                                            received,
+                                            &received.data,
+                                            &state_snapshot
+                                        ) {
+                                            Ok(args) => send_next_event(
+                                                received.data,
+                                                received.metadata,
+                                                args,
+                                                next_event_names,
+                                                None,
+                                            ),
+                                            Err(e) => warn!(
+                                                "Unable to resolve args for event={} {e}",
+                                                received.name
+                                            ),
+                                        }
                                     }
                                     Err(e) => {
                                         error!("Failed to call api event={} {e}", received.name);
@@ -472,7 +482,7 @@ pub fn event_executor(
                 },
                 #[allow(unused_mut)]
                 EventType::Execute(mut c) => {
-                    let outgoing_args = args_or_skip!();
+                    let state_snapshot = state.clone();
                     debug!(
                         "Executing command name={} with initial arguments {:?}",
                         c.command, c.args
@@ -508,13 +518,19 @@ pub fn event_executor(
                                 debug!("Command name={} finished with data {d:?}", c.command);
                                 received.data.merge_with_policy(d, received.merge_data);
                                 received.metadata.merge(m);
-                                send_next_event(
-                                    received.data,
-                                    received.metadata,
-                                    outgoing_args,
-                                    next_event_names,
-                                    None,
-                                );
+                                match outgoing_args!(received, &received.data, &state_snapshot) {
+                                    Ok(args) => send_next_event(
+                                        received.data,
+                                        received.metadata,
+                                        args,
+                                        next_event_names,
+                                        None,
+                                    ),
+                                    Err(e) => warn!(
+                                        "Unable to resolve args for event={} {e}",
+                                        received.name
+                                    ),
+                                }
                             }
                             Err(e) => error!("Failed to execute command {} {e}", c.command),
                         });
@@ -536,12 +552,22 @@ pub fn event_executor(
                 #[cfg(all(unix, feature = "evdev"))]
                 EventType::ScanCodeRead(_) => continue,
                 EventType::ForwardData(forward_data) => {
-                    let outgoing_args = args_or_skip!();
                     for (i, data) in forward_data.into_iter().enumerate() {
+                        // every item is the data of its own chain
+                        let args = match outgoing_args!(received, &data, &state) {
+                            Ok(args) => args,
+                            Err(e) => {
+                                warn!(
+                                    "Unable to resolve args for event={} item {i} {e}",
+                                    received.name
+                                );
+                                continue;
+                            }
+                        };
                         send_next_event(
                             data,
                             Metadata::default(),
-                            outgoing_args.clone(),
+                            args,
                             next_event_names.clone(),
                             format!("{i}").into(),
                         );
@@ -564,11 +590,19 @@ pub fn event_executor(
                 }
             }
 
-            let outgoing_args = args_or_skip!();
+            // args are resolved where an event hands over, after its action ran,
+            // events that start a chain (subscriptions, timers) get them when they fire
+            let args = match outgoing_args!(received, &received.data, &state) {
+                Ok(args) => args,
+                Err(e) => {
+                    warn!("Unable to resolve args for event={} {e}", received.name);
+                    continue;
+                }
+            };
             send_next_event(
                 received.data,
                 received.metadata,
-                outgoing_args,
+                args,
                 next_event_names,
                 None,
             );
@@ -996,6 +1030,45 @@ b:
         let (reached, _) = run_chain(yaml, "t", json!({}), &[]);
         assert_eq!(reached.len(), 1);
         assert_eq!(reached[0].name, "t");
+    }
+
+    #[test]
+    fn test_args_can_hand_on_the_result_of_a_command() {
+        let yaml = r#"
+a:
+  execute:
+    command: printf
+    args: [hi]
+  merge_data: overwrite
+  args: {out: data}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].incoming_args, json!({"out": "hi"}));
+    }
+
+    #[test]
+    fn test_forward_data_resolves_args_for_every_item() {
+        let yaml = r#"
+a:
+  forward_data:
+    - {room: one}
+    - {room: two}
+  args: {room: data.room}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        let mut rooms: Vec<_> = reached
+            .iter()
+            .map(|e| e.incoming_args["room"].as_str().unwrap().to_string())
+            .collect();
+        rooms.sort();
+        assert_eq!(rooms, ["one", "two"]);
     }
 
     #[test]

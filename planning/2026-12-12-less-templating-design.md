@@ -66,7 +66,7 @@ It is its own change; this design assumes it works.
 1. **Paths and literals.** In `args`, `data`, `state` and `comparison` blocks a
    string is a path when it equals a root (`data`, `args`, `state`,
    `segments`, `metadata`) or starts with a root and `.`; anything else is a
-   literal. A string containing `{{` is rendered as a template first. Unknown
+   literal. A string containing `{{` is rendered as a template first (amended during implementation: only where templates were already rendered, i.e. not in `args`, nested `state` blocks and `comparison`, which use paths). Unknown
    root with a dot: load warning. `segments.N` is the N-th topic segment of
    the triggering mqtt/http event (replaces `metadata.<event>.segments.N`).
 2. **`args`.** Declared on an event, values are paths, literals or templates

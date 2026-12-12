@@ -148,7 +148,7 @@ pub struct ReferencingEvent {
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub args: IndexMap<String, Value>,
     /// What the previous event handed over
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     pub incoming_args: Value,
     /// Hands the incoming args on unchanged (generated forwarding events)
     #[serde(skip)]
@@ -324,15 +324,19 @@ impl ReferencingEvent {
 
     /// Resolves the declared args against what is known while this event runs
     pub fn resolve_args(&self, ctx: &ResolveContext) -> Result<Value, String> {
-        if self.pass_args {
-            return Ok(self.incoming_args.clone());
-        }
-        let args = self
-            .args
-            .iter()
-            .map(|(k, v)| Ok((k.clone(), resolve_value(v, ctx)?)))
-            .collect::<Result<serde_json::Map<_, _>, String>>()?;
-        Ok(Value::Object(args))
+        resolve_declared_args(&self.args, self.pass_args, &self.incoming_args, ctx)
+    }
+
+    /// Like `deliver_to` but the data is passed on as it is, for events that
+    /// went through the queue and carry runtime data
+    pub fn deliver_plain(
+        &self,
+        next: &mut ReferencingEvent,
+        ctx: &ResolveContext,
+    ) -> Result<(), String> {
+        next.incoming_args = self.resolve_args(ctx)?;
+        next.merge(self.data.clone());
+        Ok(())
     }
 
     /// Hands args and data of this event over to the next event, used by
@@ -352,6 +356,23 @@ impl ReferencingEvent {
         next.merge(data);
         Ok(())
     }
+}
+
+/// Resolves declared args, or hands the incoming ones on when `pass_args` is set
+pub fn resolve_declared_args(
+    args: &IndexMap<String, Value>,
+    pass_args: bool,
+    incoming_args: &Value,
+    ctx: &ResolveContext,
+) -> Result<Value, String> {
+    if pass_args {
+        return Ok(incoming_args.clone());
+    }
+    let resolved = args
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), resolve_value(v, ctx)?)))
+        .collect::<Result<serde_json::Map<_, _>, String>>()?;
+    Ok(Value::Object(resolved))
 }
 
 impl Eq for ReferencingEvent {}
@@ -400,11 +421,18 @@ impl Events {
 
     /// Event names and strings in `args`/`data` that look like a misspelled path
     pub fn lookalike_paths(&self) -> Vec<(String, String)> {
-        fn strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+        fn strings(value: &Value, out: &mut Vec<String>, keys: bool) {
             match value {
-                Value::String(s) => out.push(s),
-                Value::Array(list) => list.iter().for_each(|v| strings(v, out)),
-                Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+                Value::String(s) => out.push(s.clone()),
+                Value::Array(list) => list.iter().for_each(|v| strings(v, out, keys)),
+                Value::Object(map) => {
+                    for (k, v) in map {
+                        if keys {
+                            out.push(k.clone());
+                        }
+                        strings(v, out, keys);
+                    }
+                }
                 _ => (),
             }
         }
@@ -412,15 +440,29 @@ impl Events {
         let mut found = Vec::new();
         for event in self.iter() {
             let mut leaves = Vec::new();
-            event.args.values().for_each(|v| strings(v, &mut leaves));
+            event
+                .args
+                .values()
+                .for_each(|v| strings(v, &mut leaves, false));
             if let Data::Json(data) = &event.data {
-                strings(data, &mut leaves);
+                strings(data, &mut leaves, false);
+            }
+            if let Some(state) = &event.state {
+                state.values.iter().for_each(|(k, v)| {
+                    leaves.push(k.clone());
+                    strings(v, &mut leaves, true);
+                });
+            }
+            if let EventType::Comparison(c) = &event.event_type
+                && let Ok(tree) = serde_json::to_value(c)
+            {
+                strings(&tree, &mut leaves, true);
             }
             found.extend(
                 leaves
                     .into_iter()
                     .filter(|s| near_root(s).is_some())
-                    .map(|s| (event.name.clone(), s.to_string())),
+                    .map(|s| (event.name.clone(), s)),
             );
         }
         found
@@ -865,6 +907,43 @@ mod tests {
             .resolve_args(&resolve_ctx(&data, &Value::Null, &state, &metadata, &[]))
             .unwrap_err();
         assert!(error.contains("data.missing"), "{error}");
+    }
+
+    #[test]
+    fn test_incoming_args_survive_persistence() {
+        let mut event = event_from_yaml("time: now");
+        event.incoming_args = json!({"room": "x"});
+        let stored = serde_json::to_string(&event).unwrap();
+        let restored: ReferencingEvent = serde_json::from_str(&stored).unwrap();
+        assert_eq!(restored.incoming_args, json!({"room": "x"}));
+        // nothing is written when there are no args
+        let plain = serde_json::to_string(&event_from_yaml("time: now")).unwrap();
+        assert!(!plain.contains("incoming_args"), "{plain}");
+    }
+
+    #[test]
+    fn test_lookalike_paths_in_state_and_comparison() {
+        let mut events = EventMap::new();
+        events.insert(
+            "s".to_string(),
+            event_from_yaml("forward: {}\nstate: {dta.room: {power: data.power}}"),
+        );
+        events.insert(
+            "c".to_string(),
+            event_from_yaml("comparison: {eq: {state: {dta.room: {x: '1'}}}}"),
+        );
+        events.insert(
+            "ok".to_string(),
+            event_from_yaml("forward: {}\nstate: {data.room: {power: data.power}}"),
+        );
+        let found = Events::default().merge(events).lookalike_paths();
+        assert_eq!(
+            found,
+            vec![
+                ("s".to_string(), "dta.room".to_string()),
+                ("c".to_string(), "dta.room".to_string())
+            ]
+        );
     }
 
     #[test]

@@ -548,7 +548,7 @@ A string is a path when it is, or starts with, one of these followed by a dot
 - `segments` - the parts of the mqtt topic or api url, `segments.1` is the second one
 - `metadata`
 
-Everything else is a plain text, `body: "1"` stays `1`. Strings with `{{` are templates as before. A text that looks like
+Everything else is a plain text, `body: "1"` stays `1`. Templates (`{{ }}`) are not rendered in `args`, nested `state` blocks and `comparison`, use paths there; topics, bodies, urls, `replace` and print templates are rendered as before. A text that looks like
 a misspelled path (`dta.room`) is used as text and logged as a warning when the events are loaded.
 
 `args` are handed to the next event only, an event that needs them for the one after has to repeat them.

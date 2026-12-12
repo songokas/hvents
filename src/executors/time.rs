@@ -172,7 +172,7 @@ pub fn timed_executor(
                 metadata: &current_event.metadata,
                 segments: &[],
             };
-            match current_event.deliver_to(&mut next_event, &ctx) {
+            match current_event.deliver_plain(&mut next_event, &ctx) {
                 Ok(()) => {
                     next_event.metadata = current_event.metadata.clone();
                     debug!("Queue next event={}", next_event.event_id());
@@ -408,6 +408,26 @@ mod tests {
             timed_executor(&tevents, Default::default(), timer_rx, queue_tx, store).unwrap();
         });
         (timer_tx, queue_rx)
+    }
+
+    #[test]
+    fn test_executor_does_not_rewrite_payload_that_looks_like_a_path() {
+        let target = create_time_event(now(), "test2", None, None, json!({ "test2": "text" }));
+        let source = create_time_event(
+            now(),
+            "test1",
+            None,
+            Some("test2".to_string()),
+            json!({ "type": "data", "scope": "metadata" }),
+        );
+        let (timer_tx, queue_rx) = spawn_executor(&[source.clone(), target], Store::in_memory());
+        timer_tx.send(source).unwrap();
+
+        let event = queue_rx.recv_timeout(Duration::from_millis(300)).unwrap();
+        assert_eq!(
+            event.data,
+            json!({ "type": "data", "scope": "metadata", "test2": "text" })
+        );
     }
 
     #[test]
