@@ -26,8 +26,8 @@ must be expressible without any `{{ }}` outside topic, body and print text.
 ## Non-goals
 
 - State storage is not nested: it stays a flat string map and nested config is
-  flattened to dotted keys (`living_room.temperature`). Whole-object access such
-  as `{{#each state.living_room}}` is out of scope.
+  flattened to dotted keys (`sitting_room.temperature`). Whole-object access such
+  as `{{#each state.sitting_room}}` is out of scope.
 - No new template helpers; `metadata` and `next_event_template` stay for old
   configs (not deprecated or removed here).
 - No `events:` list replacing `forward_data` (the target config keeps
@@ -76,7 +76,7 @@ It is its own change; this design assumes it works.
    flowing under the existing merge policies.
 3. **`state` block.** Nested mapping flattened to dotted keys. A key that is a
    path resolves to its value (`data.room: {power: data.power}` writes
-   `living_room.power`); other keys are literal segments. Only named leaves are
+   `sitting_room.power`); other keys are literal segments. Only named leaves are
    written (same as `replace` today). `replace:` is still accepted.
 4. **`comparison`.** Operators `eq`, `ne`, `lt`, `gt`, `lte`, `gte` on a
    scope (`state`, `data`, `args`) with the same nested-key syntax, `missing`
@@ -101,7 +101,7 @@ config the implementation must run (four rooms shown as two).
 ```yaml
 schedule_all:
   forward_data:
-    - { room: living_room, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00" }
+    - { room: sitting_room, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00" }
     - { room: kids_room,    hours: "0:30-21:00" }
   next_event: [schedule_heating, schedule_turn_off]
 

@@ -15,7 +15,7 @@
 - Branch `feat/less-templating`, no worktree (create in Task 1). Conventional commits, rustfmt defaults; CI is `cargo fmt --check`, `cargo clippy`, `./test test_all`. Never run `cargo build --no-default-features` before integration tests: it overwrites `target/debug/hvents`.
 - Existing configs behave exactly as before: `metadata`, `next_event_template`, `state.replace`, the flat `comparison` form, `forward_data`, mapping/string `period`.
 - Path roots: `data`, `args`, `state`, `segments`, `metadata`. A string is a path when it equals a root or starts with a root and `.`, and contains no whitespace. Everything else is a literal. A string containing `{{` is a template and is rendered by handlebars as today, never treated as a path.
-- State stays a flat `IndexMap<String, String>`; `state.living_room.temperature` means the flat key `living_room.temperature`.
+- State stays a flat `IndexMap<String, String>`; `state.sitting_room.temperature` means the flat key `sitting_room.temperature`.
 - `args` live for exactly one hop: an event's declared `args` are resolved when it runs and delivered only to its `next_event` target(s).
 - Numeric comparison when both operands parse as `f64`, else string comparison. The legacy flat comparison keeps its string comparison.
 - `segments.N` is the N-th topic segment of the triggering mqtt message (http: of the url path).
@@ -27,7 +27,7 @@
 - `args` set on event A reach B but not C (`A -> B -> C`); a source event with `args: {room: segments.3}` delivers the right segment.
 - `lt: 20.5` against state `"9"` and `"21"` compares numerically; the legacy form still compares `"9" < "15"` as strings; a missing key makes `eq`/`lt` false and `missing` true.
 - Fan-out `next_event: [check_cold, check_hot]` runs both gates, each with the same data and args, and passes at most the ones that match; a single name and a template still work.
-- `state: {data.room: {power: data.power}}` writes only `living_room.power` and leaves `living_room.temperature` untouched; an unresolved path logs a warning and skips that key.
+- `state: {data.room: {power: data.power}}` writes only `sitting_room.power` and leaves `sitting_room.temperature` untouched; an unresolved path logs a warning and skips that key.
 - `period: data.hours` with an unparseable or missing value blocks the event with a warning; literal periods are unchanged.
 
 ---
@@ -49,7 +49,7 @@
   - `TemplateData` gains `pub args: &'a Value` (serialised so templates can use `{{ args.body }}`)
 
 - [ ] **Step 1:** `git switch -c feat/less-templating`.
-- [ ] **Step 2: Write failing tests** in `resolve.rs`: `test_is_path` (true: `data`, `data.room`, `args.body`, `state.a.b`, `segments.3`, `metadata.x`; false: `dta.room`, `database`, `21.5`, `hvac/x`, `data is ready`, `""`); `test_near_root` (`dta.room` -> `data`, `arg.body` -> `args`; `example.com`, `21.5`, `data.room` -> `None`); `test_lookup` (json data field, whole data, args, flat state key via dotted path, segment index, missing key is `None`); `test_resolve_value` (nested object with a path leaf, a literal leaf, a number; unresolved path is `Err` containing the path; keys untouched); `test_flatten_state` (`{data.room: {power: data.power, waiting: "no"}}` with data `{room: "living_room", power: "1"}` gives `living_room.power = "1"` and `living_room.waiting = "no"`; unresolved leaf is an `Err` while its sibling succeeds).
+- [ ] **Step 2: Write failing tests** in `resolve.rs`: `test_is_path` (true: `data`, `data.room`, `args.body`, `state.a.b`, `segments.3`, `metadata.x`; false: `dta.room`, `database`, `21.5`, `hvac/x`, `data is ready`, `""`); `test_near_root` (`dta.room` -> `data`, `arg.body` -> `args`; `example.com`, `21.5`, `data.room` -> `None`); `test_lookup` (json data field, whole data, args, flat state key via dotted path, segment index, missing key is `None`); `test_resolve_value` (nested object with a path leaf, a literal leaf, a number; unresolved path is `Err` containing the path; keys untouched); `test_flatten_state` (`{data.room: {power: data.power, waiting: "no"}}` with data `{room: "sitting_room", power: "1"}` gives `sitting_room.power = "1"` and `sitting_room.waiting = "no"`; unresolved leaf is an `Err` while its sibling succeeds).
 - [ ] **Step 3:** Run `cargo test resolve` — expect FAIL.
 - [ ] **Step 4:** Implement. `near_root` uses a small edit-distance helper (no new dependency).
 - [ ] **Step 5:** Run `cargo test` — expect PASS (all existing tests; `TemplateData` constructions get `args: &Value::Null`).
@@ -70,7 +70,7 @@
   - `validate_events` warns (`log::warn!`) for every string leaf in `args`/`data` of an event for which `near_root` is `Some`, naming the event and the string.
 
 - [ ] **Step 1: Write failing tests:**
-  - `events/mod.rs` `test_deliver_args_and_data`: event `{args: {room: segments.1, body: "1"}, data: {room: data.room}}` delivered with segments `["hvac","living_room"]` and data `{room: "x"}` gives `incoming_args == {room: "living_room", body: "1"}` and merged data `{room: "x"}`.
+  - `events/mod.rs` `test_deliver_args_and_data`: event `{args: {room: segments.1, body: "1"}, data: {room: data.room}}` delivered with segments `["hvac","sitting_room"]` and data `{room: "x"}` gives `incoming_args == {room: "sitting_room", body: "1"}` and merged data `{room: "x"}`.
   - `test_args_do_not_leak`: A delivers to B; B declares no `args`; delivering B to C gives C an empty `incoming_args`.
   - `test_deliver_unresolved_path_is_error`: `args: {x: data.missing}` is `Err` containing `data.missing`.
   - `executors/mqtt.rs`: extend `test_handle_incoming` style test: a subscribe event with `args: {room: segments.2}` on topic `a/b/c` delivers `room == "c"`.
@@ -90,7 +90,7 @@
 - Consumes: `flatten_state`, `ResolveContext` (Task 1); `incoming_args` (Task 2).
 - Produces: `StateData` keeps `count` and `replace` and gains `#[serde(flatten)] pub values: IndexMap<String, serde_json::Value>`; the queue applies `replace` exactly as today, then `flatten_state(Value::Object(values))`, writes only the named leaves, persists when anything changed, and logs `warn!` (naming the event and path) for each `Err` without stopping the others.
 
-- [ ] **Step 1: Write failing tests:** deserialisation `test_state_block_forms` (`state: {replace: {a: "1"}}` still works; `state: {data.room: {power: data.power}}` fills `values`; both together); queue test `test_nested_state_writes_only_named_leaves` (state starts with `living_room.temperature = "20"`; event with data `{room: living_room, power: "1"}` and `state: {data.room: {power: data.power}}` leaves temperature and sets `living_room.power = "1"`); `test_nested_state_unresolved_leaf_is_skipped` (one leaf unresolved, sibling still written).
+- [ ] **Step 1: Write failing tests:** deserialisation `test_state_block_forms` (`state: {replace: {a: "1"}}` still works; `state: {data.room: {power: data.power}}` fills `values`; both together); queue test `test_nested_state_writes_only_named_leaves` (state starts with `sitting_room.temperature = "20"`; event with data `{room: sitting_room, power: "1"}` and `state: {data.room: {power: data.power}}` leaves temperature and sets `sitting_room.power = "1"`); `test_nested_state_unresolved_leaf_is_skipped` (one leaf unresolved, sibling still written).
 - [ ] **Step 2:** Run `cargo test state` — expect FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run `cargo test` — expect PASS.
@@ -109,7 +109,7 @@
   - `ComparisonEvent::matches(&self, ctx: &ResolveContext) -> bool`
   - Scoped tree: keys are literal segments or paths (resolved per Task 1 rules), the leaf is the value to compare with (`Missing`: the leaf is the final segment name). `state` joins segments into a flat key; `data`/`args` navigate JSON. A missing key makes every operator false except `Missing`. `All`/`Any` with an empty list is false.
 
-- [ ] **Step 1: Write failing tests** (YAML via `serde_yaml::from_str::<ComparisonEvent>`): `test_numeric_operators` (state `"9"`, `lt: {state: {r: {t: 20.5}}}` true; `gte` with `"21.5"` and `21.5` true); `test_legacy_string_comparison_unchanged` (`"9" < "15"` is false through the legacy form); `test_missing_key` (`eq` false, `missing` true; present key makes `missing` false); `test_all_any` (truth tables including nested `any` inside `all` as in `check_cold` from the spec, and empty lists false); `test_path_key_resolves` (`state: {data.room: {temperature: 20.5}}` with data `{room: living_room}` and state `living_room.temperature = "19"` makes `lt` true); `test_scopes` (`data` and `args` scope lookups).
+- [ ] **Step 1: Write failing tests** (YAML via `serde_yaml::from_str::<ComparisonEvent>`): `test_numeric_operators` (state `"9"`, `lt: {state: {r: {t: 20.5}}}` true; `gte` with `"21.5"` and `21.5` true); `test_legacy_string_comparison_unchanged` (`"9" < "15"` is false through the legacy form); `test_missing_key` (`eq` false, `missing` true; present key makes `missing` false); `test_all_any` (truth tables including nested `any` inside `all` as in `check_cold` from the spec, and empty lists false); `test_path_key_resolves` (`state: {data.room: {temperature: 20.5}}` with data `{room: sitting_room}` and state `sitting_room.temperature = "19"` makes `lt` true); `test_scopes` (`data` and `args` scope lookups).
 - [ ] **Step 2:** Run `cargo test comparison` — expect FAIL.
 - [ ] **Step 3:** Implement; the queue arm builds a `ResolveContext` from the received event and calls `matches`. Update the gherkin definition to build `ComparisonEvent::Legacy`; the insta snapshots must not change (accept only if the diff is the intended enum shape, otherwise fix the serialisation).
 - [ ] **Step 4:** Run `cargo test` — expect PASS.
@@ -154,7 +154,7 @@
 - Create: `examples/thermostat.yaml` (the target config from the spec, with `topic`/subscriptions adjusted so it loads)
 - Modify: `src/executors/queue.rs` tests, `README.md`, `CHANGELOG.md`, `hvents.schema.events.json`, `test` (optional integration test)
 
-- [ ] **Step 1: Write failing test** `test_thermostat_chain` in the queue tests following `test_executor`: load the target config's `schedule_heating`, `check_cold`, `check_hot`, `can_turn_on`, `set_power`, `print_power` subset from YAML (replace `mqtt_publish` by `print` to avoid a broker), feed state `living_room.temperature = "19"`, `living_room.internal_state = "off"` and data `{room: living_room, hours: "daily"}`; assert `set_power` receives `incoming_args == {body: "1", mode: "on"}` and writes `living_room.internal_state = "on"`, `living_room.waiting = "yes"`; with temperature `"23"` and internal state `"on"` it turns off; with temperature `"21"` neither gate passes.
+- [ ] **Step 1: Write failing test** `test_thermostat_chain` in the queue tests following `test_executor`: load the target config's `schedule_heating`, `check_cold`, `check_hot`, `can_turn_on`, `set_power`, `print_power` subset from YAML (replace `mqtt_publish` by `print` to avoid a broker), feed state `sitting_room.temperature = "19"`, `sitting_room.internal_state = "off"` and data `{room: sitting_room, hours: "daily"}`; assert `set_power` receives `incoming_args == {body: "1", mode: "on"}` and writes `sitting_room.internal_state = "on"`, `sitting_room.waiting = "yes"`; with temperature `"23"` and internal state `"on"` it turns off; with temperature `"21"` neither gate passes.
 - [ ] **Step 2:** Run it — expect FAIL until Tasks 1-6 are merged in this branch; then expect PASS.
 - [ ] **Step 3:** README: document path values (rule and roots), `args`, the nested `state` block, `comparison` operators with `all`/`any`/`missing`, `next_event` lists and `period: data.hours`, each with a short example from the thermostat. CHANGELOG `Unreleased` Added entries. Schema: `args`, nested `state`, `comparison` conditions, `next_event` string or array, `period` string unchanged.
 - [ ] **Step 4:** Run `cargo fmt --check && cargo clippy && cargo test`, then `cargo build` (default features) and the non-mqtt integration tests individually (`test_command test_file_changes test_api test_reschedule test_schedule_on_crash test_time_stack test_time_self_chain test_event_queue_does_not_block test_merge_policies test_many_events`); run `./test test_all` instead if mosquitto is installed. Report any skipped test.
