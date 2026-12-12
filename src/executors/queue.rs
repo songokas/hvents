@@ -165,19 +165,26 @@ pub fn event_executor(
                 args: &received.incoming_args,
             };
 
-            let outgoing_args = match received.resolve_args(&ResolveContext {
+            // resolved only where an event hands over to the next one, events that
+            // start a chain (subscriptions, timers) get their args when they fire
+            let outgoing_args = received.resolve_args(&ResolveContext {
                 data: &received.data,
                 args: &received.incoming_args,
                 state: &state,
                 metadata: &received.metadata,
                 segments: &[],
-            }) {
-                Ok(args) => args,
-                Err(e) => {
-                    warn!("Unable to resolve args for event={} {e}", received.name);
-                    continue;
-                }
-            };
+            });
+            macro_rules! args_or_skip {
+                () => {
+                    match outgoing_args {
+                        Ok(args) => args,
+                        Err(e) => {
+                            warn!("Unable to resolve args for event={} {e}", received.name);
+                            continue 'main;
+                        }
+                    }
+                };
+            }
 
             let next_event_names: Vec<String> = match &received.next_event {
                 Some(NextEvent::Template(s)) => {
@@ -298,6 +305,7 @@ pub fn event_executor(
                 }
                 #[cfg(feature = "reqwest")]
                 EventType::ApiCall(mut e) => {
+                    let outgoing_args = args_or_skip!();
                     if let Some(client) = client_pool.get(&e.pool_id) {
                         #[cfg(feature = "handlebars")]
                         match handlebars.render_template(&e.url, &template_data) {
@@ -464,6 +472,7 @@ pub fn event_executor(
                 },
                 #[allow(unused_mut)]
                 EventType::Execute(mut c) => {
+                    let outgoing_args = args_or_skip!();
                     debug!(
                         "Executing command name={} with initial arguments {:?}",
                         c.command, c.args
@@ -527,6 +536,7 @@ pub fn event_executor(
                 #[cfg(all(unix, feature = "evdev"))]
                 EventType::ScanCodeRead(_) => continue,
                 EventType::ForwardData(forward_data) => {
+                    let outgoing_args = args_or_skip!();
                     for (i, data) in forward_data.into_iter().enumerate() {
                         send_next_event(
                             data,
@@ -554,6 +564,7 @@ pub fn event_executor(
                 }
             }
 
+            let outgoing_args = args_or_skip!();
             send_next_event(
                 received.data,
                 received.metadata,
@@ -890,6 +901,101 @@ b:
         assert!(reached.is_empty());
         let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
         assert!(reached.is_empty());
+    }
+
+    /// The thermostat example without its schedule, started through `tick`
+    fn thermostat_yaml() -> String {
+        let file: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../examples/thermostat.yaml")).unwrap();
+        let mut events = file["events"].clone();
+        events["tick"] =
+            serde_yaml::from_str("{forward: {}, next_event: [check_cold, check_hot]}").unwrap();
+        serde_yaml::to_string(&events).unwrap()
+    }
+
+    fn thermostat(state: &[(&str, &str)], hours: &str) -> QueueState {
+        let data = json!({"room": "salionas", "hours": hours});
+        run_chain(&thermostat_yaml(), "tick", data, state).1
+    }
+
+    #[test]
+    fn test_thermostat_turns_on_when_cold() {
+        let state = thermostat(
+            &[
+                ("salionas.temperature", "19"),
+                ("salionas.internal_state", "off"),
+            ],
+            "daily",
+        );
+        assert_eq!(state["salionas.internal_state"], "on");
+        assert_eq!(state["salionas.waiting"], "yes");
+    }
+
+    #[test]
+    fn test_thermostat_turns_on_when_nothing_is_known_yet() {
+        let state = thermostat(&[("salionas.temperature", "9")], "daily");
+        assert_eq!(state["salionas.internal_state"], "on");
+    }
+
+    #[test]
+    fn test_thermostat_turns_off_when_hot() {
+        let state = thermostat(
+            &[
+                ("salionas.temperature", "23"),
+                ("salionas.internal_state", "on"),
+            ],
+            "daily",
+        );
+        assert_eq!(state["salionas.internal_state"], "off");
+        assert_eq!(state["salionas.waiting"], "yes");
+    }
+
+    #[test]
+    fn test_thermostat_keeps_state_in_the_comfort_range() {
+        let initial = [
+            ("salionas.temperature", "21"),
+            ("salionas.internal_state", "on"),
+        ];
+        let state = thermostat(&initial, "daily");
+        assert_eq!(state["salionas.internal_state"], "on");
+        assert!(!state.contains_key("salionas.waiting"));
+    }
+
+    #[test]
+    fn test_thermostat_does_not_turn_on_outside_its_hours() {
+        let initial = [
+            ("salionas.temperature", "19"),
+            ("salionas.internal_state", "off"),
+        ];
+        let state = thermostat(&initial, "nonsense");
+        assert_eq!(state["salionas.internal_state"], "off");
+    }
+
+    #[test]
+    fn test_thermostat_turns_off_even_outside_its_hours() {
+        let initial = [
+            ("salionas.temperature", "23"),
+            ("salionas.internal_state", "on"),
+        ];
+        let state = thermostat(&initial, "nonsense");
+        assert_eq!(state["salionas.internal_state"], "off");
+    }
+
+    #[test]
+    fn test_events_that_start_chains_are_not_dropped_for_unresolved_args() {
+        // args of a time event can only be resolved when it fires, and those of a
+        // subscription when a message arrives
+        let yaml = r#"
+t:
+  time: now
+  args: {room: segments.3}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "t", json!({}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].name, "t");
     }
 
     #[test]

@@ -1,0 +1,127 @@
+# yaml-language-server: $schema=../hvents.schema.json
+
+# Thermostat for several rooms without template logic
+#
+# - every room is started with {room, hours}, hours is when heating may be turned on
+# - every 10 minutes the room is checked against 20.5 and 21.5 degrees
+# - state keeps <room>.temperature, <room>.internal_state, <room>.external_state and <room>.waiting
+#   internal is what hvents last asked for, external what the device reported, waiting is set
+#   until the device confirms a command
+events:
+  schedule_all:
+    forward_data:
+      - { room: salionas, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00" }
+      - { room: miegamasis, hours: "6:30-21:00" }
+      - { room: vaiku, hours: "0:30-21:00" }
+      - { room: darbo, hours: "0:30-21:00" }
+    next_event: [schedule_heating, schedule_turn_off]
+
+  # control loop
+
+  schedule_heating:
+    repeat: in 10 minutes
+    next_event: [check_cold, check_hot]
+
+  check_cold:
+    comparison:
+      all:
+        - lt:
+            state: { data.room: { temperature: 20.5 } }
+        - any:
+            - eq:
+                state: { data.room: { internal_state: "off" } }
+            - missing:
+                state: { data.room: internal_state }
+            # command was not confirmed, send it again
+            - all:
+                - eq:
+                    state: { data.room: { external_state: "off" } }
+                - eq:
+                    state: { data.room: { waiting: "yes" } }
+    next_event: can_turn_on
+
+  can_turn_on:
+    period: data.hours
+    next_event: set_power
+    args: { body: "1", mode: "on" }
+
+  check_hot:
+    comparison:
+      all:
+        - gt:
+            state: { data.room: { temperature: 21.5 } }
+        - any:
+            - eq:
+                state: { data.room: { internal_state: "on" } }
+            - all:
+                - eq:
+                    state: { data.room: { external_state: "on" } }
+                - eq:
+                    state: { data.room: { waiting: "yes" } }
+    next_event: set_power
+    args: { body: "0", mode: "off" }
+
+  schedule_turn_off:
+    repeat: 21:11
+    next_event: set_power
+    args: { body: "0", mode: "off" }
+
+  set_power:
+    mqtt_publish:
+      topic: "hvac/{{ data.room }}/power/set"
+      body: "{{ args.body }}"
+    state:
+      data.room:
+        internal_state: args.mode
+        waiting: "yes"
+    next_event: print_power
+    args: { mode: args.mode } # args live for one event only
+
+  print_power:
+    print:
+      output: stdout
+      template: "Changing state for {{ data.room }}: {{ args.mode }}"
+
+  # sensors
+
+  obtain_temperature:
+    mqtt_subscribe:
+      topic: "zigbee2mqtt/heating/nodes/+"
+    next_event: save_temperature
+    args: { room: segments.3 }
+
+  save_temperature:
+    forward:
+    state:
+      args.room: { temperature: data.temperature }
+
+  obtain_state:
+    mqtt_subscribe:
+      topic: "hvac/+/power/get"
+    next_event: save_power
+    data: { room: segments.1, power: data }
+
+  save_power:
+    forward:
+    state:
+      data.room: { external_state: data.power, waiting: "no" }
+    next_event: schedule_internal_state_change
+
+  # somebody used the remote, take over the reported state after an hour
+  schedule_internal_state_change:
+    time: in 1 hour
+    next_event: change_internal_state
+
+  change_internal_state:
+    forward:
+    state:
+      data.room: { internal_state: data.power }
+
+start_with:
+  - obtain_temperature
+  - obtain_state
+  - schedule_all
+
+mqtt:
+  default:
+    host: localhost
