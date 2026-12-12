@@ -351,6 +351,18 @@ Execute event at 8:00:00 and repeat tomorrow 8:00:00
 repeat: 8:00
 ```
 
+### Schedule on specific days
+
+Time expressions can start with days. The event is scheduled for the next matching day
+
+```yaml
+repeat: mon-fri 10:00
+```
+
+Days can be a list (`mon,wed,fri`), a range (`mon-fri`, may wrap like `fri-mon`), a single day (`sat`) or one of `weekdays`, `weekend`, `daily`. Full names (`monday`) work as well
+
+After a list of days only a clock time (`10:00`) or `sunrise`/`sunset` is allowed, other expressions such as `mon-fri in 2 hours` are rejected
+
 ### Allow event only for specific times
 
 Allow event execution only at specific times
@@ -360,6 +372,18 @@ period:
   from: 8:00
   to: 10:00
 ```
+
+Add days to `from` and list several periods, the event is allowed when any of them matches. `to` uses the days of its `from`
+
+```yaml
+period:
+  - from: mon-fri 9:00
+    to: 22:00
+  - from: sat 11:00
+    to: 22:00
+```
+
+A period that crosses midnight belongs to the day it starts on: `from: fri 22:00`, `to: 3:00` includes Saturday 00:00 to 03:00. Days require clock times in `from` and `to`
 
 ### Execute command
 
