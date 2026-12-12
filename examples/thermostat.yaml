@@ -10,10 +10,10 @@
 events:
   schedule_all:
     forward_data:
-      - { room: salionas, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00" }
-      - { room: miegamasis, hours: "6:30-21:00" }
-      - { room: vaiku, hours: "0:30-21:00" }
-      - { room: darbo, hours: "0:30-21:00" }
+      - { room: living_room, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00" }
+      - { room: bedroom, hours: "6:30-21:00" }
+      - { room: kids_room, hours: "0:30-21:00" }
+      - { room: study, hours: "0:30-21:00" }
     next_event: [schedule_heating, schedule_turn_off]
 
   # control loop
