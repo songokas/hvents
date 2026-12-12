@@ -137,7 +137,7 @@
                             "properties": {
                                 "from": {
                                     "type": "string",
-                                    "description": "optionally prefixed with days, e.g. mon-fri 9:00"
+                                    "description": "time expression, e.g. 9:00"
                                 },
                                 "to": {
                                     "type": "string"
@@ -151,7 +151,7 @@
                                 "properties": {
                                     "from": {
                                         "type": "string",
-                                        "description": "optionally prefixed with days, e.g. mon-fri 9:00"
+                                        "description": "time expression, e.g. 9:00"
                                     },
                                     "to": {
                                         "type": "string"

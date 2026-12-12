@@ -15,15 +15,6 @@ impl DaySet {
         self.0 & Self::bit(day) != 0
     }
 
-    /// The day when the set holds exactly one
-    pub fn single(self) -> Option<Weekday> {
-        if self.0.count_ones() == 1 {
-            Weekday::try_from(self.0.trailing_zeros() as u8).ok()
-        } else {
-            None
-        }
-    }
-
     fn bit(day: Weekday) -> u8 {
         1 << day.num_days_from_monday()
     }

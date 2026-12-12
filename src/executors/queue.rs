@@ -529,18 +529,21 @@ mod tests {
             create_event(
                 "test3".to_string(),
                 Some("test1".to_string()),
-                ExecutionPeriod::new(
-                    "1 second ago".parse().unwrap(),
-                    "in 1 second".parse().unwrap(),
-                )
+                ExecutionPeriod {
+                    from: "1 second ago".parse().unwrap(),
+                    to: "in 1 second".parse().unwrap(),
+                }
                 .into(),
                 json!({ "test3": "text" }),
             ),
             create_event(
                 "test4".to_string(),
                 Some("test3".to_string()),
-                ExecutionPeriod::new("tomorrow".parse().unwrap(), "tomorrow".parse().unwrap())
-                    .into(),
+                ExecutionPeriod {
+                    from: "tomorrow".parse().unwrap(),
+                    to: "tomorrow".parse().unwrap(),
+                }
+                .into(),
                 json!({ "test4": "text" }),
             ),
             ReferencingEvent {

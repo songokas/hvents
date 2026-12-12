@@ -165,8 +165,7 @@ expression: events
   "Active during daytime only between \"08:00\" and \"22:00\"":
     name: "Active during daytime only between \"08:00\" and \"22:00\""
     period:
-      - days: 127
-        from:
+      - from:
           time:
             - "08:00:00"
             - "08:00"

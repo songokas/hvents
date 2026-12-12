@@ -373,25 +373,17 @@ period:
   to: 10:00
 ```
 
-Add days to `from` and list several periods, the event is allowed when any of them matches. `to` uses the days of its `from`
+List several periods, the event is allowed when any of them matches
 
 ```yaml
 period:
-  - from: mon-fri 9:00
-    to: 22:00
-  - from: sat 11:00
+  - from: 8:00
+    to: 12:00
+  - from: 13:00
     to: 22:00
 ```
 
-Give `to` a day as well to allow one period that spans days, including the nights in between. Both `from` and `to` need a single day. The period repeats every week and may wrap over Sunday
-
-```yaml
-period:
-  from: mon 10:00
-  to: fri 20:00
-```
-
-A period that crosses midnight belongs to the day it starts on: `from: fri 22:00`, `to: 3:00` includes Saturday 00:00 to 03:00. Days require clock times in `from` and `to`
+`from` and `to` are time expressions like any other, see [Schedule at specific time](#schedule-at-specific-time)
 
 ### Execute command
 
