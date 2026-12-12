@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `args` on events: values handed to the next event only, `args.room: segments.3`
+- paths (`data.room`, `args.body`, `state.a.b`, `segments.1`, `metadata.x`) as values in `args`, `data`, `state` and `comparison`, see README
+- nested `state` blocks written to dotted keys, `state: {data.room: {power: data.power}}`
+- `comparison` with numeric operators (`eq`, `ne`, `lt`, `gt`, `lte`, `gte`), `missing`, `all` and `any`; the previous form still works
+- `next_event` can be a list of events
+- `period` can be a path to opening hours, e.g. `period: data.hours`
+- `args` are available in templates
+- example `examples/thermostat.yaml`
 - time expressions accept a list of days before a clock time or `sunrise`/`sunset`, e.g. `repeat: mon-fri 10:00`, `weekdays 8:00`, `sat,sun sunset`
 - `period` accepts opening hours strings, e.g. `mon-fri 9:00-15:00`, `mon-fri`, `mon 10:00-fri 20:00` or `"mon-fri 6:30-21:00; sat 8:30-21:00"`
 - `period` accepts a list of windows, strings and `from`/`to` mappings can be mixed, the event is allowed when any of them matches

@@ -432,14 +432,53 @@ devices needs to be defined globally
 
 ### Apply comparison
 
-Apply comparison operation and if it matches execute next event
+Apply comparison and if it matches execute next event
+
+```yaml
+comparison:
+  lt:
+    state:
+      salionas:
+        temperature: 20.5
+```
+
+- operators: `eq`, `ne`, `lt`, `gt`, `lte`, `gte` compare numbers when both sides are numbers, text otherwise
+- `missing` is true when the key is not set: `missing: {state: {salionas: internal_state}}`
+- `all` and `any` combine conditions, an empty list does not match
+- scopes are `state`, `data` and `args`, nested keys are joined with dots (`state.salionas.temperature` is the state key `salionas.temperature`)
+- a key can be a [path](#paths-and-args), `data.room` is replaced by the room in the data, and the value can be a path too to compare two values
+- a key that is not set never matches, except for `missing`
+
+```yaml
+comparison:
+  all:
+    - lt:
+        state: { data.room: { temperature: 20.5 } }
+    - any:
+        - eq:
+            state: { data.room: { internal_state: "off" } }
+        - missing:
+            state: { data.room: internal_state }
+```
+
+The previous form with `data_to_compare`, `key`, `operation` and `value` still works and compares text
 
 ```yaml
 comparison:
   data_to_compare: state
   key: test
-  operation": lt
+  operation: lt
   value: 15
+```
+
+### Next event list
+
+`next_event` can be a list, every event in it gets the same data and args and decides on its own, for example with a comparison, whether it continues
+
+```yaml
+schedule_heating:
+  repeat: in 10 minutes
+  next_event: [check_cold, check_hot]
 ```
 
 ## Template data
@@ -449,6 +488,7 @@ Unless otherwise stated keys available in templates
 - data
 - metadata
 - state
+- args
 
 Template helpers available
 
@@ -496,6 +536,79 @@ would write
 forecast 22.2
 schedule_writing_datawrite_to_file_data
 ```
+
+## Paths and args
+
+Values in `args`, `data` and `state` can point to other values with a path instead of a template.
+A string is a path when it is, or starts with, one of these followed by a dot
+
+- `data` - the event data, `data.room` reads the field `room` of JSON data
+- `args` - values handed over by the previous event
+- `state` - the state, `state.salionas.temperature` is the state key `salionas.temperature`
+- `segments` - the parts of the mqtt topic or api url, `segments.1` is the second one
+- `metadata`
+
+Everything else is a plain text, `body: "1"` stays `1`. Strings with `{{` are templates as before. A text that looks like
+a misspelled path (`dta.room`) is used as text and logged as a warning when the events are loaded.
+
+`args` are handed to the next event only, an event that needs them for the one after has to repeat them.
+A path that can not be resolved is logged and the event stops.
+
+```yaml
+obtain_temperature:
+  mqtt_subscribe:
+    topic: "zigbee2mqtt/heating/nodes/+"
+  next_event: save_temperature
+  args: { room: segments.3 }
+
+save_temperature:
+  forward:
+  state:
+    args.room: { temperature: data.temperature }
+  next_event: print_temperature
+  args: { room: args.room }
+```
+
+`data` of an event that starts a chain (mqtt subscription, api listen, file changes, time) can use paths too,
+a path that does not resolve stays a text. Such events can read the received message or request as `data`, `segments` and `metadata`, but not the state.
+
+```yaml
+obtain_state:
+  mqtt_subscribe:
+    topic: "hvac/+/power/get"
+  next_event: save_power
+  data: { room: segments.1, power: data }
+```
+
+### State
+
+Write values to the state without templates. Keys can be nested and can be paths, they are joined with dots,
+only the keys that are listed are written
+
+```yaml
+save_power:
+  forward:
+  state:
+    data.room:
+      external_state: data.power
+      waiting: "no"
+```
+
+writes `salionas.external_state` and `salionas.waiting` for the room in the data. `replace` and `count` work as before.
+
+### Period from the data
+
+`period` can be a path to a text with opening hours, for example hours per room
+
+```yaml
+can_turn_on:
+  period: data.hours
+  next_event: turn_on
+```
+
+with data `{room: vaiku, hours: "mon-fri 6:30-21:00; sat-sun 8:30-21:00"}`. A value that is missing or not valid stops the event.
+
+See [examples/thermostat.yaml](examples/thermostat.yaml) for all of it used together.
 
 ## Event examples
 

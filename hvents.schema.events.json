@@ -322,35 +322,42 @@
                     ]
                 },
                 "comparison": {
-                    "type": "object",
-                    "properties": {
-                        "data_to_compare": {
-                            "enum": [
-                                "data",
-                                "metadata",
-                                "state"
+                    "oneOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "data_to_compare": {
+                                    "enum": [
+                                        "data",
+                                        "metadata",
+                                        "state"
+                                    ]
+                                },
+                                "key": {
+                                    "type": "string"
+                                },
+                                "operation": {
+                                    "enum": [
+                                        "equal",
+                                        "not_equal",
+                                        "lt",
+                                        "gt"
+                                    ]
+                                },
+                                "value": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "data_to_compare",
+                                "key",
+                                "operation",
+                                "value"
                             ]
                         },
-                        "key": {
-                            "type": "string"
-                        },
-                        "operation": {
-                            "enum": [
-                                "equal",
-                                "not_equal",
-                                "lt",
-                                "gt"
-                            ]
-                        },
-                        "value": {
-                            "type": "string"
+                        {
+                            "$ref": "#/$defs/condition"
                         }
-                    },
-                    "required": [
-                        "data_to_compare",
-                        "key",
-                        "operation",
-                        "value"
                     ]
                 },
                 "scan_code_read": {
@@ -384,7 +391,19 @@
                     ]
                 },
                 "next_event": {
-                    "type": "string"
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            },
+                            "minItems": 1
+                        }
+                    ],
+                    "description": "event name or a list of events that all get the data and args"
                 },
                 "next_event_template": {
                     "type": "string"
@@ -415,7 +434,12 @@
                         "count": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "description": "count, replace or nested keys written to dotted state keys, e.g. data.room: {power: data.power}"
+                },
+                "args": {
+                    "type": "object",
+                    "description": "values handed to the next event only, values can be paths like data.room or segments.3"
                 }
             }
         }
@@ -436,6 +460,128 @@
                 "json",
                 "bytes"
             ]
+        },
+        "condition": {
+            "type": "object",
+            "properties": {
+                "eq": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "ne": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "lt": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "gt": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "lte": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "gte": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "missing": {
+                    "type": "object",
+                    "properties": {
+                        "state": {
+                            "type": "object"
+                        },
+                        "data": {
+                            "type": "object"
+                        },
+                        "args": {
+                            "type": "object"
+                        }
+                    },
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                },
+                "all": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/condition"
+                    }
+                },
+                "any": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/condition"
+                    }
+                }
+            }
         }
     }
 }
