@@ -151,6 +151,10 @@ impl Metadata {
     pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.0.get(key).and_then(|v| v.as_str())
     }
+
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
 }
 
 impl From<Value> for Metadata {
@@ -164,6 +168,7 @@ pub struct TemplateData<'a> {
     pub data: &'a Data,
     pub metadata: &'a Metadata,
     pub state: &'a IndexMap<String, String>,
+    pub args: &'a Value,
 }
 
 fn merge_json_value_recursive(a: &mut Value, b: Value) {

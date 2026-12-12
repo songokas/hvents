@@ -8,4 +8,5 @@ pub mod pools;
 #[cfg(feature = "handlebars")]
 pub mod renderer;
 pub mod request_reponse;
+pub mod resolve;
 pub mod sun_time;

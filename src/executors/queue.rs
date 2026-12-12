@@ -10,6 +10,7 @@ use metrics::counter;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 #[cfg(feature = "rumqttc")]
 use rumqttc::QoS;
+use serde_json::Value;
 
 #[cfg(feature = "tiny_http")]
 use crate::events::api_listen::ApiListenAction;
@@ -86,6 +87,7 @@ pub fn event_executor(
                     data: &received.data,
                     metadata: &received.metadata,
                     state: &state,
+                    args: &Value::Null,
                 };
                 for (k, v) in map {
                     #[cfg(feature = "handlebars")]
@@ -125,6 +127,7 @@ pub fn event_executor(
                 data: &received.data,
                 metadata: &received.metadata,
                 state: &state,
+                args: &Value::Null,
             };
 
             let next_event_name = match &received.next_event {
