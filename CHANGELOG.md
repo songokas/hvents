@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `period` `from` with a single day (`from: saturday 0:00`) now means that weekday every week instead of the next such date, and a day in `to` (`to: saturday 23:00`) is rejected at load because `to` uses the days of `from`
 - the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
 
 ### Fixed

@@ -380,6 +380,14 @@ mod tests {
     }
 
     #[test]
+    fn test_bare_day_name_unchanged() {
+        for s in ["monday", "sat", "Sunday"] {
+            let parsed: ExecuteTime = s.parse().unwrap_or_else(|e| panic!("{s}: {e:?}"));
+            assert!(matches!(parsed, ExecuteTime::Date(_)), "{s}");
+        }
+    }
+
+    #[test]
     fn test_day_list_reset() {
         let reset = "mon-fri 10:00".parse::<ExecuteTime>().unwrap().reset();
         let ExecuteTime::DateTime((at, _)) = reset else {

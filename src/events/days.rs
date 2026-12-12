@@ -75,7 +75,13 @@ pub fn split_day_prefix(s: &str) -> Result<Option<(DaySet, &str)>, ParseError> {
 
     let rest = rest.trim();
     if rest.is_empty() {
-        return Err(ParseError::InvalidFormat);
+        // a lone day name (`monday`) is a plain date for the date parser
+        let single_day = weekday(&token_lower).is_ok();
+        return if single_day {
+            Ok(None)
+        } else {
+            Err(ParseError::InvalidFormat)
+        };
     }
     Ok(Some((DaySet::parse(&token_lower)?, rest)))
 }
@@ -123,6 +129,13 @@ mod tests {
     #[test]
     fn test_split_day_prefix_none() {
         for s in ["10:00", "in 2 hours", "2024-01-05 10:00", "tomorrow"] {
+            assert!(split_day_prefix(s).unwrap().is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_split_day_prefix_bare_single_day_is_not_a_prefix() {
+        for s in ["monday", "Sat", "tue"] {
             assert!(split_day_prefix(s).unwrap().is_none(), "{s}");
         }
     }
