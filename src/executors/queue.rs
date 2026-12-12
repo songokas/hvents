@@ -770,10 +770,10 @@ a:
 b:
   time: now
 "#;
-        let (reached, _) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
+        let (reached, _) = run_chain(yaml, "a", json!({"room": "living_room"}), &[]);
         assert_eq!(
             reached[0].incoming_args,
-            json!({"room": "salionas", "body": "1"})
+            json!({"room": "living_room", "body": "1"})
         );
     }
 
@@ -838,12 +838,12 @@ end:
         let (reached, state) = run_chain(
             yaml,
             "a",
-            json!({"room": "salionas", "power": "1"}),
-            &[("salionas.temperature", "19")],
+            json!({"room": "living_room", "power": "1"}),
+            &[("living_room.temperature", "19")],
         );
         assert_eq!(reached.len(), 1);
-        assert_eq!(state["salionas.power"], "1");
-        assert_eq!(state["salionas.temperature"], "19");
+        assert_eq!(state["living_room.power"], "1");
+        assert_eq!(state["living_room.temperature"], "19");
     }
 
     #[test]
@@ -859,10 +859,10 @@ a:
 end:
   time: now
 "#;
-        let (reached, state) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
+        let (reached, state) = run_chain(yaml, "a", json!({"room": "living_room"}), &[]);
         assert_eq!(reached.len(), 1);
-        assert_eq!(state["salionas.waiting"], "no");
-        assert!(!state.contains_key("salionas.power"));
+        assert_eq!(state["living_room.waiting"], "no");
+        assert!(!state.contains_key("living_room.power"));
     }
 
     #[test]
@@ -879,9 +879,9 @@ a:
 end:
   time: now
 "#;
-        let (_, state) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
-        assert_eq!(state["old_key"], "salionas");
-        assert_eq!(state["salionas.power"], "1");
+        let (_, state) = run_chain(yaml, "a", json!({"room": "living_room"}), &[]);
+        assert_eq!(state["old_key"], "living_room");
+        assert_eq!(state["living_room.power"], "1");
     }
 
     #[test]
@@ -1036,7 +1036,7 @@ check_hot:
     /// Both thermostats must end in the same state for every situation
     fn thermostat_equivalence(temperature: &str) {
         let (current, legacy) = (thermostat_yaml(), legacy_thermostat_yaml());
-        let data = json!({"room": "salionas", "hours": "daily"});
+        let data = json!({"room": "living_room", "hours": "daily"});
         for internal in [None, Some("on"), Some("off")] {
             for (external, waiting) in [
                 (None, None),
@@ -1044,11 +1044,11 @@ check_hot:
                 (Some("off"), Some("yes")),
                 (Some("off"), Some("no")),
             ] {
-                let mut state = vec![("salionas.temperature", temperature)];
+                let mut state = vec![("living_room.temperature", temperature)];
                 for (key, value) in [
-                    ("salionas.internal_state", internal),
-                    ("salionas.external_state", external),
-                    ("salionas.waiting", waiting),
+                    ("living_room.internal_state", internal),
+                    ("living_room.external_state", external),
+                    ("living_room.waiting", waiting),
                 ] {
                     if let Some(value) = value {
                         state.push((key, value));
@@ -1077,7 +1077,7 @@ check_hot:
     }
 
     fn thermostat(state: &[(&str, &str)], hours: &str) -> QueueState {
-        let data = json!({"room": "salionas", "hours": hours});
+        let data = json!({"room": "living_room", "hours": hours});
         run_chain(&thermostat_yaml(), "tick", data, state).1
     }
 
@@ -1085,63 +1085,63 @@ check_hot:
     fn test_thermostat_turns_on_when_cold() {
         let state = thermostat(
             &[
-                ("salionas.temperature", "19"),
-                ("salionas.internal_state", "off"),
+                ("living_room.temperature", "19"),
+                ("living_room.internal_state", "off"),
             ],
             "daily",
         );
-        assert_eq!(state["salionas.internal_state"], "on");
-        assert_eq!(state["salionas.waiting"], "yes");
+        assert_eq!(state["living_room.internal_state"], "on");
+        assert_eq!(state["living_room.waiting"], "yes");
     }
 
     #[test]
     fn test_thermostat_turns_on_when_nothing_is_known_yet() {
-        let state = thermostat(&[("salionas.temperature", "9")], "daily");
-        assert_eq!(state["salionas.internal_state"], "on");
+        let state = thermostat(&[("living_room.temperature", "9")], "daily");
+        assert_eq!(state["living_room.internal_state"], "on");
     }
 
     #[test]
     fn test_thermostat_turns_off_when_hot() {
         let state = thermostat(
             &[
-                ("salionas.temperature", "23"),
-                ("salionas.internal_state", "on"),
+                ("living_room.temperature", "23"),
+                ("living_room.internal_state", "on"),
             ],
             "daily",
         );
-        assert_eq!(state["salionas.internal_state"], "off");
-        assert_eq!(state["salionas.waiting"], "yes");
+        assert_eq!(state["living_room.internal_state"], "off");
+        assert_eq!(state["living_room.waiting"], "yes");
     }
 
     #[test]
     fn test_thermostat_keeps_state_in_the_comfort_range() {
         let initial = [
-            ("salionas.temperature", "21"),
-            ("salionas.internal_state", "on"),
+            ("living_room.temperature", "21"),
+            ("living_room.internal_state", "on"),
         ];
         let state = thermostat(&initial, "daily");
-        assert_eq!(state["salionas.internal_state"], "on");
-        assert!(!state.contains_key("salionas.waiting"));
+        assert_eq!(state["living_room.internal_state"], "on");
+        assert!(!state.contains_key("living_room.waiting"));
     }
 
     #[test]
     fn test_thermostat_does_not_turn_on_outside_its_hours() {
         let initial = [
-            ("salionas.temperature", "19"),
-            ("salionas.internal_state", "off"),
+            ("living_room.temperature", "19"),
+            ("living_room.internal_state", "off"),
         ];
         let state = thermostat(&initial, "nonsense");
-        assert_eq!(state["salionas.internal_state"], "off");
+        assert_eq!(state["living_room.internal_state"], "off");
     }
 
     #[test]
     fn test_thermostat_turns_off_even_outside_its_hours() {
         let initial = [
-            ("salionas.temperature", "23"),
-            ("salionas.internal_state", "on"),
+            ("living_room.temperature", "23"),
+            ("living_room.internal_state", "on"),
         ];
         let state = thermostat(&initial, "nonsense");
-        assert_eq!(state["salionas.internal_state"], "off");
+        assert_eq!(state["living_room.internal_state"], "off");
     }
 
     #[test]

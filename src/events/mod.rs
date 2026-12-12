@@ -809,12 +809,15 @@ mod tests {
             IndexMap::new(),
             Metadata::default(),
         );
-        let segments = vec!["hvac".to_string(), "salionas".to_string()];
+        let segments = vec!["hvac".to_string(), "living_room".to_string()];
         let ctx = resolve_ctx(&data, &args, &state, &metadata, &segments);
 
         source.deliver_to(&mut next, &ctx).unwrap();
 
-        assert_eq!(next.incoming_args, json!({"room": "salionas", "body": "1"}));
+        assert_eq!(
+            next.incoming_args,
+            json!({"room": "living_room", "body": "1"})
+        );
         assert_eq!(next.data, json!({"room": "x"}));
     }
 

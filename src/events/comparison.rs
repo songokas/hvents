@@ -345,13 +345,13 @@ all:
 
     #[test]
     fn test_path_key_and_scopes() {
-        let data = json!({"room": "salionas", "level": {"x": 5}});
+        let data = json!({"room": "living_room", "level": {"x": 5}});
         let args = json!({"limit": "4"});
         assert!(matches(
             "lt: {state: {data.room: {temperature: 20.5}}}",
             data.clone(),
             Value::Null,
-            &[("salionas.temperature", "19")]
+            &[("living_room.temperature", "19")]
         ));
         assert!(matches(
             "gt: {data: {level: {x: 4}}}",

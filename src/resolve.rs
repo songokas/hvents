@@ -218,13 +218,14 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             Self {
-                data: json!({"room": "salionas", "power": "1", "nested": {"a": {"b": 5}}}).into(),
+                data: json!({"room": "living_room", "power": "1", "nested": {"a": {"b": 5}}})
+                    .into(),
                 args: json!({"body": "1", "mode": "on"}),
-                state: [("salionas.temperature".to_string(), "19".to_string())]
+                state: [("living_room.temperature".to_string(), "19".to_string())]
                     .into_iter()
                     .collect(),
                 metadata: json!({"topic": "a/b"}).into(),
-                segments: vec!["hvac".to_string(), "salionas".to_string()],
+                segments: vec!["hvac".to_string(), "living_room".to_string()],
             }
         }
 
@@ -276,15 +277,15 @@ mod tests {
     fn test_lookup() {
         let f = Fixture::new();
         let ctx = f.ctx();
-        assert_eq!(lookup("data.room", &ctx), Some(json!("salionas")));
+        assert_eq!(lookup("data.room", &ctx), Some(json!("living_room")));
         assert_eq!(lookup("data.nested.a.b", &ctx), Some(json!(5)));
         assert_eq!(lookup("data", &ctx).unwrap()["power"], json!("1"));
         assert_eq!(lookup("args.mode", &ctx), Some(json!("on")));
         assert_eq!(
-            lookup("state.salionas.temperature", &ctx),
+            lookup("state.living_room.temperature", &ctx),
             Some(json!("19"))
         );
-        assert_eq!(lookup("segments.1", &ctx), Some(json!("salionas")));
+        assert_eq!(lookup("segments.1", &ctx), Some(json!("living_room")));
         assert_eq!(lookup("metadata.topic", &ctx), Some(json!("a/b")));
         for missing in [
             "data.nope",
@@ -316,7 +317,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             resolved,
-            json!({"room": "salionas", "body": "1", "n": 2, "list": ["on", "x"], "args.mode": "kept"})
+            json!({"room": "living_room", "body": "1", "n": 2, "list": ["on", "x"], "args.mode": "kept"})
         );
 
         let error = resolve_value(&json!({"x": "data.missing"}), &f.ctx()).unwrap_err();
@@ -332,7 +333,7 @@ mod tests {
         );
         assert_eq!(
             resolved,
-            json!({"room": "salionas", "kind": "state", "n": 1})
+            json!({"room": "living_room", "kind": "state", "n": 1})
         );
     }
 
@@ -348,9 +349,9 @@ mod tests {
         assert_eq!(
             flat,
             vec![
-                ("salionas.count".to_string(), "3".to_string()),
-                ("salionas.power".to_string(), "1".to_string()),
-                ("salionas.waiting".to_string(), "no".to_string()),
+                ("living_room.count".to_string(), "3".to_string()),
+                ("living_room.power".to_string(), "1".to_string()),
+                ("living_room.waiting".to_string(), "no".to_string()),
             ]
         );
     }
@@ -364,7 +365,7 @@ mod tests {
         assert!(flat[0].as_ref().unwrap_err().contains("data.missing"));
         assert_eq!(
             flat[1],
-            Ok(("salionas.waiting".to_string(), "no".to_string()))
+            Ok(("living_room.waiting".to_string(), "no".to_string()))
         );
     }
 
