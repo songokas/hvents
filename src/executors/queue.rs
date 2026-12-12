@@ -329,10 +329,8 @@ pub fn event_executor(
                 EventType::Period(e) => {
                     if !e.is_within_period(now()) {
                         debug!(
-                            "Event is not scheduled for period defined in {} from={} to={}",
-                            received.name,
-                            e.from(),
-                            e.to()
+                            "Event is not scheduled for period defined in {} {}",
+                            received.name, e
                         );
                         continue;
                     }
@@ -531,21 +529,18 @@ mod tests {
             create_event(
                 "test3".to_string(),
                 Some("test1".to_string()),
-                ExecutionPeriod {
-                    from: "1 second ago".parse().unwrap(),
-                    to: "in 1 second".parse().unwrap(),
-                }
+                ExecutionPeriod::new(
+                    "1 second ago".parse().unwrap(),
+                    "in 1 second".parse().unwrap(),
+                )
                 .into(),
                 json!({ "test3": "text" }),
             ),
             create_event(
                 "test4".to_string(),
                 Some("test3".to_string()),
-                ExecutionPeriod {
-                    from: "tomorrow".parse().unwrap(),
-                    to: "tomorrow".parse().unwrap(),
-                }
-                .into(),
+                ExecutionPeriod::new("tomorrow".parse().unwrap(), "tomorrow".parse().unwrap())
+                    .into(),
                 json!({ "test4": "text" }),
             ),
             ReferencingEvent {

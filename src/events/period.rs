@@ -1,57 +1,162 @@
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
-use chrono::NaiveDateTime;
-use serde::{Deserialize, Serialize};
+use chrono::{Datelike, Days, NaiveDateTime};
+use human_date_parser::ParseError;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
+};
 
-use crate::events::time::str_to_time;
+use crate::events::days::{DaySet, split_day_prefix};
 
 use super::time::ExecuteTime;
 
 pub const COOL_DOWN_DURATION: Duration = Duration::from_millis(3000);
 pub const EXECUTION_PERIOD: Duration = Duration::from_millis(1000);
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct PeriodEvent(ExecutionPeriod);
+/// Passes the event only while one of the configured windows is active
+#[derive(Debug, Clone, Serialize)]
+pub struct PeriodEvent(Vec<ExecutionPeriod>);
 
 impl PeriodEvent {
     pub fn new(period: ExecutionPeriod) -> Self {
-        Self(period)
+        Self(vec![period])
     }
 
     pub fn is_within_period(&self, now: NaiveDateTime) -> bool {
-        self.0.matches(now)
+        self.0.iter().any(|p| p.matches(now))
     }
 
     pub fn reset(mut self) -> Self {
-        self.0.from = self.0.from.reset();
-        self.0.to = self.0.to.reset();
+        for period in &mut self.0 {
+            period.from = period.from.clone().reset();
+            period.to = period.to.clone().reset();
+        }
         self
-    }
-
-    pub fn from(&self) -> &ExecuteTime {
-        &self.0.from
-    }
-
-    pub fn to(&self) -> &ExecuteTime {
-        &self.0.to
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+impl fmt::Display for PeriodEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, p) in self.0.iter().enumerate() {
+            if i > 0 {
+                write!(f, "; ")?;
+            }
+            write!(f, "from={} to={}", p.from, p.to)?;
+            if p.days != DaySet::ALL {
+                write!(f, " days={:?}", p.days)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Accepts one `from`/`to` mapping or a list of them, keeping the original
+/// parse error of a window instead of a generic "no variant matched"
+impl<'de> Deserialize<'de> for PeriodEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PeriodVisitor;
+
+        impl<'de> Visitor<'de> for PeriodVisitor {
+            type Value = PeriodEvent;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "a period with from and to or a list of periods")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                ExecutionPeriod::deserialize(MapAccessDeserializer::new(map)).map(PeriodEvent::new)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut periods = Vec::new();
+                while let Some(period) = seq.next_element()? {
+                    periods.push(period);
+                }
+                if periods.is_empty() {
+                    return Err(de::Error::custom("period list can not be empty"));
+                }
+                Ok(PeriodEvent(periods))
+            }
+        }
+
+        deserializer.deserialize_any(PeriodVisitor)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "RawPeriod")]
 pub struct ExecutionPeriod {
-    #[serde(deserialize_with = "str_to_time")]
+    pub days: DaySet,
     pub from: ExecuteTime,
-    #[serde(deserialize_with = "str_to_time")]
     pub to: ExecuteTime,
 }
 
+#[derive(Deserialize)]
+struct RawPeriod {
+    from: String,
+    to: String,
+}
+
+impl TryFrom<RawPeriod> for ExecutionPeriod {
+    type Error = ParseError;
+
+    fn try_from(raw: RawPeriod) -> Result<Self, Self::Error> {
+        Self::parse(&raw.from, &raw.to)
+    }
+}
+
 impl ExecutionPeriod {
+    /// Window on every day
+    pub fn new(from: ExecuteTime, to: ExecuteTime) -> Self {
+        Self {
+            days: DaySet::ALL,
+            from,
+            to,
+        }
+    }
+
+    /// `from` may start with days (`mon-fri 9:00`) which `to` inherits. Days
+    /// require clock times as they are compared against the time of day.
+    pub fn parse(from: &str, to: &str) -> Result<Self, ParseError> {
+        let (days, from) = match split_day_prefix(from)? {
+            Some((days, rest)) => (Some(days), rest),
+            None => (None, from),
+        };
+        if split_day_prefix(to)?.is_some() {
+            return Err(ParseError::InvalidFormat);
+        }
+
+        let (from, to): (ExecuteTime, ExecuteTime) = (from.parse()?, to.parse()?);
+        let clock_times = matches!((&from, &to), (ExecuteTime::Time(_), ExecuteTime::Time(_)));
+        if days.is_some() && !clock_times {
+            return Err(ParseError::InvalidFormat);
+        }
+
+        Ok(Self {
+            days: days.unwrap_or(DaySet::ALL),
+            from,
+            to,
+        })
+    }
+
     pub fn matches(&self, now: NaiveDateTime) -> bool {
-        // for time when its less than from
-        if matches!((&self.from, &self.to), (ExecuteTime::Time(f), ExecuteTime::Time(t)) if f > t) {
-            self.from.lte(now) || self.to.gt(now)
+        let (ExecuteTime::Time((from, _)), ExecuteTime::Time((to, _))) = (&self.from, &self.to)
+        else {
+            return self.from.lte(now) && self.to.gt(now);
+        };
+
+        let time = now.time();
+        let today = self.days.contains(now.weekday());
+        if from > to {
+            // crossing midnight, the early hours belong to the day the window started
+            let yesterday = now
+                .date()
+                .checked_sub_days(Days::new(1))
+                .is_some_and(|d| self.days.contains(d.weekday()));
+            (today && time >= *from) || (yesterday && time < *to)
         } else {
-            self.from.lte(now) && self.to.gt(now)
+            today && time >= *from && time < *to
         }
     }
 }
@@ -64,6 +169,66 @@ mod tests {
     use crate::config::now;
 
     use super::*;
+
+    fn dt(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    // 2026-12-14 is a Monday
+    #[test]
+    fn test_period_list_from_yaml() {
+        let event: PeriodEvent = serde_yaml::from_str(
+            r#"
+            - from: mon-fri 9:00
+              to: 22:00
+            - from: sat 11:00
+              to: 22:00
+            "#,
+        )
+        .unwrap();
+        for (now, expected) in [
+            ("2026-12-14 09:00:00", true),
+            ("2026-12-14 08:59:00", false),
+            ("2026-12-14 22:00:00", false),
+            ("2026-12-19 10:59:00", false),
+            ("2026-12-19 11:00:00", true),
+            ("2026-12-20 12:00:00", false),
+        ] {
+            assert_eq!(event.is_within_period(dt(now)), expected, "{now}");
+        }
+    }
+
+    #[test]
+    fn test_period_single_mapping_with_old_values() {
+        let event: PeriodEvent =
+            serde_yaml::from_str("from: 1 second ago\nto: in 1 second").unwrap();
+        assert!(event.is_within_period(now()));
+        let event: PeriodEvent = serde_yaml::from_str("from: tomorrow\nto: tomorrow").unwrap();
+        assert!(!event.is_within_period(now()));
+    }
+
+    #[test]
+    fn test_period_midnight_crossing_with_days() {
+        let event: PeriodEvent = serde_yaml::from_str("from: sun 22:00\nto: 3:00").unwrap();
+        for (now, expected) in [
+            ("2026-12-20 23:00:00", true),
+            ("2026-12-21 01:00:00", true),
+            ("2026-12-20 01:00:00", false),
+            ("2026-12-21 23:00:00", false),
+        ] {
+            assert_eq!(event.is_within_period(dt(now)), expected, "{now}");
+        }
+    }
+
+    #[test]
+    fn test_period_day_prefix_errors() {
+        for yaml in [
+            "from: mon-fri tomorrow\nto: 22:00",
+            "from: mon 9:00\nto: tue 22:00",
+        ] {
+            assert!(serde_yaml::from_str::<PeriodEvent>(yaml).is_err(), "{yaml}");
+        }
+    }
 
     #[test]
     fn test_execution_within_period_from_json() {

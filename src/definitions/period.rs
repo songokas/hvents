@@ -19,10 +19,10 @@ impl_create_event!(PeriodDefinition);
 
 fn create_event(c: FieldCaptures) -> Result<ReferencingEvent, anyhow::Error> {
     Ok(ReferencingEvent {
-        event_type: EventType::Period(PeriodEvent::new(ExecutionPeriod {
-            from: c.get_required_as("from")?,
-            to: c.get_required_as("to")?,
-        })),
+        event_type: EventType::Period(PeriodEvent::new(ExecutionPeriod::parse(
+            &c.get_required_as::<String>("from")?,
+            &c.get_required_as::<String>("to")?,
+        )?)),
         ..Default::default()
     })
 }

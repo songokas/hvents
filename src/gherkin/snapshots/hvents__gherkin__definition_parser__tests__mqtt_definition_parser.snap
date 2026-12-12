@@ -1,7 +1,7 @@
 ---
 source: src/gherkin/definition_parser.rs
+assertion_line: 178
 expression: events
-snapshot_kind: text
 ---
 - "Subscribe with fuzzy match mqtt message from topic \"sensors/+/temp\" and body fuzzy matches \"temperature\"":
     name: "Subscribe with fuzzy match mqtt message from topic \"sensors/+/temp\" and body fuzzy matches \"temperature\""
@@ -165,14 +165,15 @@ snapshot_kind: text
   "Active during daytime only between \"08:00\" and \"22:00\"":
     name: "Active during daytime only between \"08:00\" and \"22:00\""
     period:
-      from:
-        time:
-          - "08:00:00"
-          - "08:00"
-      to:
-        time:
-          - "22:00:00"
-          - "22:00"
+      - days: 127
+        from:
+          time:
+            - "08:00:00"
+            - "08:00"
+        to:
+          time:
+            - "22:00:00"
+            - "22:00"
     next_event: "Active during daytime only print to stdout \"Daytime sensor: {{data}}\""
     metadata: ~
     state: ~
