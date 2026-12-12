@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rules` event: ordered rules with a `when` expression (`temperature > 21.5 and internal_state == "on"`), the first match decides the next event; `scope` lets expressions use bare names such as the state keys of a room
 - `args` on events: values handed to the next event only, `args.room: segments.3`
 - paths (`data.room`, `args.body`, `state.a.b`, `segments.1`, `metadata.x`) as values in `args`, `data`, `state` and `comparison`, see README
 - nested `state` blocks written to dotted keys, `state: {data.room: {power: data.power}}`

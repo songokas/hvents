@@ -432,7 +432,7 @@ devices needs to be defined globally
 
 ### Apply comparison
 
-Apply comparison and if it matches execute next event
+Apply comparison and if it matches execute next event. For several conditions [rules](#rules) are easier to read
 
 ```yaml
 comparison:
@@ -471,6 +471,40 @@ comparison:
   value: 15
 ```
 
+### Rules
+
+For decisions with several conditions, `rules` is easier to read than nested comparisons. The rules are tried in order and the first
+one whose `when` is true sends the chain to its `next_event` (a name or a list). If none matches the chain stops.
+
+```yaml
+decide_power:
+  scope: { state: data.room }     # bare names are the state keys of the room
+  rules:
+    - when: temperature > 21.5 and internal_state == "on"
+      next_event: turn_off
+    - when: temperature < 20.5 and internal_state != "on"
+      next_event: turn_on
+      args: { reason: "cold" }    # optional, merged over the args of the event
+```
+
+`when` is a small expression
+
+- comparisons `==` `!=` `<` `>` `<=` `>=`, combined with `and`, `or`, `not` and parentheses
+- numbers (`20.5`), text (`"on"` or `'on'`), `true`, `false` and `null`
+- numbers are compared as numbers, also when they are stored as text in the state (`"9" < 15`), everything else as text
+- a name that is not set is `null`: `null == null` is true, `x != "on"` is true, `<` and `>` with `null` are false
+- `and` and `or` stop as soon as the answer is known
+- a name is a [path](#paths-and-args) (`data.room`, `state.salionas.temperature`) or, with a `scope`, a key read from it:
+  `scope: { state: data.room }` reads `temperature` as the state key `<room>.temperature`, `scope: { data: payload }` reads from the
+  data under `payload`. Without a `scope` every name has to be a path
+- `when` has to be true or false, anything else is logged and the rule does not match
+
+Expressions are checked when the events are loaded, an error shows the event, the rule and the column. A name that is not set is
+`null` and not an error, so a typo in a name (`temprature`) makes a rule never match. Run with `RUST_LOG=debug` to see every name and its
+value for each rule.
+
+The same decision with `comparison` needs `all`, `any` and nested keys, see [Apply comparison](#apply-comparison).
+
 ### Next event list
 
 `next_event` can be a list, every event in it gets the same data and args and decides on its own, for example with a comparison, whether it continues
@@ -478,7 +512,7 @@ comparison:
 ```yaml
 schedule_heating:
   repeat: in 10 minutes
-  next_event: [check_cold, check_hot]
+  next_event: [check_temperature, check_battery]
 ```
 
 ## Template data

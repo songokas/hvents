@@ -440,6 +440,57 @@
                 "args": {
                     "type": "object",
                     "description": "values handed to the next event only, values can be paths like data.room or segments.3"
+                },
+                "rules": {
+                    "type": "array",
+                    "description": "tried in order, the first rule whose when is true decides the next event",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "when": {
+                                "type": "string",
+                                "description": "expression, e.g. temperature > 21.5 and internal_state == \"on\""
+                            },
+                            "next_event": {
+                                "oneOf": [
+                                    {
+                                        "type": "string"
+                                    },
+                                    {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "minItems": 1
+                                    }
+                                ]
+                            },
+                            "args": {
+                                "type": "object"
+                            }
+                        },
+                        "required": [
+                            "when",
+                            "next_event"
+                        ]
+                    }
+                },
+                "scope": {
+                    "type": "object",
+                    "description": "where bare names in rules are read from, e.g. state: data.room",
+                    "properties": {
+                        "state": {
+                            "type": "string"
+                        },
+                        "data": {
+                            "type": "string"
+                        },
+                        "args": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
                 }
             }
         }
