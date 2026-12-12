@@ -181,7 +181,7 @@ fn as_text(v: &Value) -> Option<String> {
 }
 
 /// Numbers when both sides are numbers, text otherwise
-fn order(actual: &Value, expected: &Value) -> Option<Ordering> {
+pub(crate) fn order(actual: &Value, expected: &Value) -> Option<Ordering> {
     if let (Some(a), Some(b)) = (as_number(actual), as_number(expected)) {
         return a.partial_cmp(&b);
     }

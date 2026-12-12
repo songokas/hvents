@@ -3,6 +3,7 @@ pub mod database;
 pub mod definitions;
 pub mod events;
 pub mod executors;
+pub mod expression;
 pub mod gherkin;
 pub mod pools;
 #[cfg(feature = "handlebars")]
