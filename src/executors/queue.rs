@@ -380,7 +380,14 @@ pub fn event_executor(
                     }
                 },
                 EventType::Period(e) => {
-                    if !e.is_within_period(now()) {
+                    let ctx = ResolveContext {
+                        data: &received.data,
+                        args: &received.incoming_args,
+                        state: &state,
+                        metadata: &received.metadata,
+                        segments: &[],
+                    };
+                    if !e.is_within_period_with(now(), &ctx) {
                         debug!(
                             "Event is not scheduled for period defined in {} {}",
                             received.name, e
@@ -866,6 +873,23 @@ c:
         let (reached, _) = run_chain(yaml, "a", json!({"target": "c"}), &[]);
         assert_eq!(reached.len(), 1);
         assert_eq!(reached[0].name, "c");
+    }
+
+    #[test]
+    fn test_period_from_a_path_gates_the_chain() {
+        let yaml = r#"
+a:
+  period: data.hours
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({"hours": "daily"}), &[]);
+        assert_eq!(reached.len(), 1);
+        let (reached, _) = run_chain(yaml, "a", json!({"hours": "nonsense"}), &[]);
+        assert!(reached.is_empty());
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert!(reached.is_empty());
     }
 
     #[test]

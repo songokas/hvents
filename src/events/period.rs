@@ -1,16 +1,19 @@
 use std::{fmt, time::Duration};
 
 use chrono::NaiveDateTime;
+use log::warn;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
+use serde_json::Value;
 
 use crate::events::{
     days::has_day_list_prefix,
     opening_hours::{HoursWindow, parse_hours},
     time::str_to_time,
 };
+use crate::resolve::{ResolveContext, is_path, lookup};
 
 use super::time::ExecuteTime;
 
@@ -25,6 +28,8 @@ pub enum PeriodWindow {
     Instants(ExecutionPeriod),
     /// Opening hours string such as `mon-fri 6:30-21:00`
     Hours(HoursWindow),
+    /// A path (`data.hours`) to an opening hours string, looked up when the event runs
+    Path(String),
 }
 
 impl PeriodWindow {
@@ -32,6 +37,24 @@ impl PeriodWindow {
         match self {
             Self::Instants(p) => p.matches(now),
             Self::Hours(h) => h.matches(now),
+            Self::Path(_) => false,
+        }
+    }
+
+    fn matches_with(&self, now: NaiveDateTime, ctx: &ResolveContext) -> bool {
+        let Self::Path(path) = self else {
+            return self.matches(now);
+        };
+        let Some(Value::String(hours)) = lookup(path, ctx) else {
+            warn!("Period {path} is not set, event is not allowed");
+            return false;
+        };
+        match parse_hours(&hours) {
+            Ok(windows) => windows.iter().any(|w| w.matches(now)),
+            Err(e) => {
+                warn!("Period {path} is not valid, event is not allowed: {e}");
+                false
+            }
         }
     }
 }
@@ -47,6 +70,11 @@ impl PeriodEvent {
 
     pub fn is_within_period(&self, now: NaiveDateTime) -> bool {
         self.0.iter().any(|p| p.matches(now))
+    }
+
+    /// Like `is_within_period` and also looks up windows that are a path
+    pub fn is_within_period_with(&self, now: NaiveDateTime, ctx: &ResolveContext) -> bool {
+        self.0.iter().any(|p| p.matches_with(now, ctx))
     }
 
     pub fn reset(mut self) -> Self {
@@ -69,6 +97,7 @@ impl fmt::Display for PeriodEvent {
             match window {
                 PeriodWindow::Instants(p) => write!(f, "from={} to={}", p.from, p.to)?,
                 PeriodWindow::Hours(h) => write!(f, "{h:?}")?,
+                PeriodWindow::Path(path) => write!(f, "{path}")?,
             }
         }
         Ok(())
@@ -76,6 +105,9 @@ impl fmt::Display for PeriodEvent {
 }
 
 fn hours_windows<E: de::Error>(s: &str) -> Result<Vec<PeriodWindow>, E> {
+    if is_path(s.trim()) {
+        return Ok(vec![PeriodWindow::Path(s.trim().to_string())]);
+    }
     Ok(parse_hours(s)
         .map_err(E::custom)?
         .into_iter()
@@ -200,6 +232,69 @@ mod tests {
     }
 
     // 2026-12-14 is a Monday, 2026-12-19 a Saturday, 2026-12-20 a Sunday
+    fn path_matches(yaml: &str, hours: Option<&str>, now: &str) -> bool {
+        use crate::events::data::{Data, Metadata};
+
+        let event: PeriodEvent = serde_yaml::from_str(yaml).unwrap();
+        let data = match hours {
+            Some(h) => Data::Json(serde_json::json!({ "hours": h })),
+            None => Data::Json(serde_json::json!({})),
+        };
+        let (state, metadata) = (Default::default(), Metadata::default());
+        event.is_within_period_with(
+            dt(now),
+            &ResolveContext {
+                data: &data,
+                args: &serde_json::Value::Null,
+                state: &state,
+                metadata: &metadata,
+                segments: &[],
+            },
+        )
+    }
+
+    #[test]
+    fn test_period_path_from_yaml() {
+        let event: PeriodEvent = serde_yaml::from_str("data.hours").unwrap();
+        assert!(matches!(&event.0[..], [PeriodWindow::Path(p)] if p == "data.hours"));
+        // a literal string is still opening hours
+        let event: PeriodEvent = serde_yaml::from_str("mon-fri").unwrap();
+        assert!(matches!(&event.0[..], [PeriodWindow::Hours(_)]));
+        // without a context a path never matches
+        let event: PeriodEvent = serde_yaml::from_str("data.hours").unwrap();
+        assert!(!event.is_within_period(dt("2026-12-14 07:00:00")));
+    }
+
+    #[test]
+    fn test_period_path_resolves() {
+        let hours = Some("mon-fri 6:30-21:00");
+        assert!(path_matches("data.hours", hours, "2026-12-14 07:00:00"));
+        assert!(!path_matches("data.hours", hours, "2026-12-14 22:00:00"));
+        assert!(!path_matches("data.hours", hours, "2026-12-19 07:00:00"));
+    }
+
+    #[test]
+    fn test_period_path_unresolved_or_unparseable_blocks() {
+        assert!(!path_matches("data.hours", None, "2026-12-14 07:00:00"));
+        assert!(!path_matches(
+            "data.hours",
+            Some("nonsense"),
+            "2026-12-14 07:00:00"
+        ));
+    }
+
+    #[test]
+    fn test_period_list_mixes_path_and_literal() {
+        let yaml = "- data.hours\n- sun 1:00-2:00";
+        assert!(path_matches(
+            yaml,
+            Some("mon 9:00-10:00"),
+            "2026-12-14 09:30:00"
+        ));
+        assert!(path_matches(yaml, None, "2026-12-20 01:30:00"));
+        assert!(!path_matches(yaml, None, "2026-12-14 09:30:00"));
+    }
+
     #[test]
     fn test_period_string_from_yaml() {
         let event: PeriodEvent =
