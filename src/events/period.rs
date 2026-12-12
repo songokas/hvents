@@ -6,20 +6,43 @@ use serde::{
     de::{self, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
-use crate::events::time::str_to_time;
+use crate::events::{
+    days::has_day_list_prefix,
+    opening_hours::{HoursWindow, parse_hours},
+    time::str_to_time,
+};
 
 use super::time::ExecuteTime;
 
 pub const COOL_DOWN_DURATION: Duration = Duration::from_millis(3000);
 pub const EXECUTION_PERIOD: Duration = Duration::from_millis(1000);
 
+/// One way of defining when the event is allowed
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum PeriodWindow {
+    /// `from`/`to` date and time expressions, parsed once
+    Instants(ExecutionPeriod),
+    /// Opening hours string such as `mon-fri 6:30-21:00`
+    Hours(HoursWindow),
+}
+
+impl PeriodWindow {
+    fn matches(&self, now: NaiveDateTime) -> bool {
+        match self {
+            Self::Instants(p) => p.matches(now),
+            Self::Hours(h) => h.matches(now),
+        }
+    }
+}
+
 /// Passes the event only while one of the configured windows is active
 #[derive(Debug, Clone, Serialize)]
-pub struct PeriodEvent(Vec<ExecutionPeriod>);
+pub struct PeriodEvent(Vec<PeriodWindow>);
 
 impl PeriodEvent {
     pub fn new(period: ExecutionPeriod) -> Self {
-        Self(vec![period])
+        Self(vec![PeriodWindow::Instants(period)])
     }
 
     pub fn is_within_period(&self, now: NaiveDateTime) -> bool {
@@ -27,9 +50,11 @@ impl PeriodEvent {
     }
 
     pub fn reset(mut self) -> Self {
-        for period in &mut self.0 {
-            period.from = period.from.clone().reset();
-            period.to = period.to.clone().reset();
+        for window in &mut self.0 {
+            if let PeriodWindow::Instants(period) = window {
+                period.from = period.from.clone().reset();
+                period.to = period.to.clone().reset();
+            }
         }
         self
     }
@@ -37,18 +62,57 @@ impl PeriodEvent {
 
 impl fmt::Display for PeriodEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, p) in self.0.iter().enumerate() {
+        for (i, window) in self.0.iter().enumerate() {
             if i > 0 {
                 write!(f, "; ")?;
             }
-            write!(f, "from={} to={}", p.from, p.to)?;
+            match window {
+                PeriodWindow::Instants(p) => write!(f, "from={} to={}", p.from, p.to)?,
+                PeriodWindow::Hours(h) => write!(f, "{h:?}")?,
+            }
         }
         Ok(())
     }
 }
 
-/// Accepts one `from`/`to` mapping or a list of them, keeping the original
-/// parse error of a window instead of a generic "no variant matched"
+fn hours_windows<E: de::Error>(s: &str) -> Result<Vec<PeriodWindow>, E> {
+    Ok(parse_hours(s)
+        .map_err(E::custom)?
+        .into_iter()
+        .map(PeriodWindow::Hours)
+        .collect())
+}
+
+/// A string with opening hours or a `from`/`to` mapping
+struct PeriodItem(Vec<PeriodWindow>);
+
+impl<'de> Deserialize<'de> for PeriodItem {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ItemVisitor;
+
+        impl<'de> Visitor<'de> for ItemVisitor {
+            type Value = PeriodItem;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "opening hours like mon-fri 6:30-21:00 or from and to")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                hours_windows(v).map(PeriodItem)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let period = ExecutionPeriod::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(PeriodItem(vec![PeriodWindow::Instants(period)]))
+            }
+        }
+
+        deserializer.deserialize_any(ItemVisitor)
+    }
+}
+
+/// Accepts opening hours, one `from`/`to` mapping or a list of both, keeping
+/// the parse error of a window instead of a generic "no variant matched"
 impl<'de> Deserialize<'de> for PeriodEvent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct PeriodVisitor;
@@ -57,7 +121,14 @@ impl<'de> Deserialize<'de> for PeriodEvent {
             type Value = PeriodEvent;
 
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                write!(f, "a period with from and to or a list of periods")
+                write!(
+                    f,
+                    "opening hours, a period with from and to or a list of them"
+                )
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                hours_windows(v).map(PeriodEvent)
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
@@ -65,14 +136,14 @@ impl<'de> Deserialize<'de> for PeriodEvent {
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut periods = Vec::new();
-                while let Some(period) = seq.next_element()? {
-                    periods.push(period);
+                let mut windows = Vec::new();
+                while let Some(item) = seq.next_element::<PeriodItem>()? {
+                    windows.extend(item.0);
                 }
-                if periods.is_empty() {
+                if windows.is_empty() {
                     return Err(de::Error::custom("period list can not be empty"));
                 }
-                Ok(PeriodEvent(periods))
+                Ok(PeriodEvent(windows))
             }
         }
 
@@ -80,11 +151,27 @@ impl<'de> Deserialize<'de> for PeriodEvent {
     }
 }
 
+/// `from`/`to` are date and time expressions, days belong to the opening hours
+/// string and would otherwise silently resolve to one fixed date
+fn period_time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExecuteTime, D::Error> {
+    let time = str_to_time(deserializer)?;
+    let (ExecuteTime::DateTime((_, supplied))
+    | ExecuteTime::Date((_, supplied))
+    | ExecuteTime::Time((_, supplied))) = &time;
+    if has_day_list_prefix(supplied) {
+        return Err(de::Error::custom(format!(
+            "\"{supplied}\" has days, use the opening hours format for days, \
+             for example period: mon-fri 6:30-21:00"
+        )));
+    }
+    Ok(time)
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExecutionPeriod {
-    #[serde(deserialize_with = "str_to_time")]
+    #[serde(deserialize_with = "period_time")]
     pub from: ExecuteTime,
-    #[serde(deserialize_with = "str_to_time")]
+    #[serde(deserialize_with = "period_time")]
     pub to: ExecuteTime,
 }
 
@@ -107,6 +194,59 @@ mod tests {
     use crate::config::now;
 
     use super::*;
+
+    fn dt(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    // 2026-12-14 is a Monday, 2026-12-19 a Saturday, 2026-12-20 a Sunday
+    #[test]
+    fn test_period_string_from_yaml() {
+        let event: PeriodEvent =
+            serde_yaml::from_str("mon-fri 6:30-21:00; sat 8:30-21:00").unwrap();
+        for (now, expected) in [
+            ("2026-12-14 07:00:00", true),
+            ("2026-12-14 22:00:00", false),
+            ("2026-12-19 09:00:00", true),
+            ("2026-12-20 09:00:00", false),
+        ] {
+            assert_eq!(event.is_within_period(dt(now)), expected, "{now}");
+        }
+    }
+
+    #[test]
+    fn test_period_list_mixes_strings_and_mappings() {
+        let event: PeriodEvent = serde_yaml::from_str(
+            r#"
+            - sun 1:00-2:00
+            - from: 1 second ago
+              to: in 1 second
+            "#,
+        )
+        .unwrap();
+        assert!(event.is_within_period(now()));
+        assert!(event.is_within_period(dt("2026-12-20 01:30:00")));
+    }
+
+    #[test]
+    fn test_period_string_errors_are_reported() {
+        let error = serde_yaml::from_str::<PeriodEvent>("mon-fri 10:00-fri 20:00")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("a span needs a single day"), "{error}");
+    }
+
+    #[test]
+    fn test_period_mapping_rejects_day_list() {
+        for from in ["mon-fri 6:30", "weekdays 6:30"] {
+            let error = serde_yaml::from_str::<PeriodEvent>(&format!("from: {from}\nto: 21:00"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("period: mon-fri"), "{from}: {error}");
+        }
+        // a single day keeps its meaning as a date and time
+        serde_yaml::from_str::<PeriodEvent>("from: monday 10:00\nto: tomorrow").unwrap();
+    }
 
     #[test]
     fn test_execution_within_period_from_json() {
