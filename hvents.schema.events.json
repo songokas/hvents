@@ -133,11 +133,15 @@
                 "period": {
                     "oneOf": [
                         {
+                            "type": "string",
+                            "description": "opening hours, e.g. mon-fri 9:00-15:00 or mon-fri 6:30-21:00; sat 8:30-21:00"
+                        },
+                        {
                             "type": "object",
                             "properties": {
                                 "from": {
                                     "type": "string",
-                                    "description": "time expression, e.g. 9:00"
+                                    "description": "date and time expression, e.g. 9:00"
                                 },
                                 "to": {
                                     "type": "string"
@@ -147,16 +151,24 @@
                         {
                             "type": "array",
                             "items": {
-                                "type": "object",
-                                "properties": {
-                                    "from": {
+                                "oneOf": [
+                                    {
                                         "type": "string",
-                                        "description": "time expression, e.g. 9:00"
+                                        "description": "opening hours, e.g. mon-fri 9:00-15:00"
                                     },
-                                    "to": {
-                                        "type": "string"
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "from": {
+                                                "type": "string",
+                                                "description": "date and time expression, e.g. 9:00"
+                                            },
+                                            "to": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
-                                }
+                                ]
                             }
                         }
                     ]

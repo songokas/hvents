@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - time expressions accept a list of days before a clock time or `sunrise`/`sunset`, e.g. `repeat: mon-fri 10:00`, `weekdays 8:00`, `sat,sun sunset`
-- `period` accepts a list of `from`/`to` windows, the event is allowed when any of them matches
+- `period` accepts opening hours strings, e.g. `mon-fri 9:00-15:00`, `mon-fri`, `mon 10:00-fri 20:00` or `"mon-fri 6:30-21:00; sat 8:30-21:00"`
+- `period` accepts a list of windows, strings and `from`/`to` mappings can be mixed, the event is allowed when any of them matches
 
 ### Changed
 
+- a list of days in a `period` `from`/`to` (e.g. `from: mon-fri 6:30`) is rejected instead of silently resolving to one fixed date, use the opening hours format
 - the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
 
 ### Fixed

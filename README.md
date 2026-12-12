@@ -365,22 +365,35 @@ After a list of days only a clock time (`10:00`) or `sunrise`/`sunset` is allowe
 
 ### Allow event only for specific times
 
-Allow event execution only at specific times
+Allow event execution only at specific days and times, written like opening hours
+
+```yaml
+period: mon-fri 9:00-15:00
+```
+
+More forms
+
+```yaml
+period: mon-fri                                   # whole days
+period: 9:00-15:00                                # every day
+period: mon 10:00-fri 20:00                       # one period spanning days, nights included
+period: "mon-fri 6:30-21:00; sat 8:30-21:00"      # several windows in one string
+period:                                           # a list, strings and from/to can be mixed
+  - mon-fri 6:30-21:00
+  - sat-sun 8:30-21:00
+```
+
+- days: `mon-fri`, `sat,sun`, `sat`, `weekdays`, `weekend`, `daily` or full names (`monday`)
+- windows include the start and exclude the end, any matching window allows the event
+- an end before the start crosses midnight and belongs to the day it started on, `fri 22:00-3:00` includes Saturday 00:00 to 03:00
+- a span (`mon 10:00-fri 20:00`) needs a single day on both sides, repeats every week and can wrap over Sunday (`fri 20:00-mon 8:00`)
+
+`from` and `to` are still supported for dates and times only, they are parsed once on start and can not contain days
 
 ```yaml
 period:
   from: 8:00
   to: 10:00
-```
-
-List several periods, the event is allowed when any of them matches
-
-```yaml
-period:
-  - from: 8:00
-    to: 12:00
-  - from: 13:00
-    to: 22:00
 ```
 
 `from` and `to` are time expressions like any other, see [Schedule at specific time](#schedule-at-specific-time)
