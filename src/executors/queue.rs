@@ -532,7 +532,14 @@ pub fn event_executor(
                     continue;
                 }
                 EventType::Comparison(c) => {
-                    if c.matches(&template_data) {
+                    let ctx = ResolveContext {
+                        data: &received.data,
+                        args: &received.incoming_args,
+                        state: &state,
+                        metadata: &received.metadata,
+                        segments: &[],
+                    };
+                    if c.matches(&ctx) {
                         trace!("Comparison matched {c:?}");
                     } else {
                         continue;

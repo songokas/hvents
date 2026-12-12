@@ -135,13 +135,18 @@ fn scalar_to_string(v: &Value) -> Option<String> {
     }
 }
 
-/// Walks a nested mapping into flat dotted state keys and string values
-pub fn flatten_state(tree: &Value, ctx: &ResolveContext) -> Vec<Result<(String, String), String>> {
+type Leaf = Result<(Vec<String>, Value), String>;
+
+/// Walks a nested mapping into key segments and resolved leaf values. A key
+/// that is a path resolves to its value, other keys are literal segments. With
+/// `leaf_is_segment` a string leaf is the last key segment instead of a value.
+pub fn flatten_leaves(tree: &Value, ctx: &ResolveContext, leaf_is_segment: bool) -> Vec<Leaf> {
     fn walk(
         value: &Value,
         prefix: &[String],
         ctx: &ResolveContext,
-        out: &mut Vec<Result<(String, String), String>>,
+        leaf_is_segment: bool,
+        out: &mut Vec<Leaf>,
     ) {
         if let Value::Object(map) = value {
             for (key, child) in map {
@@ -149,7 +154,7 @@ pub fn flatten_state(tree: &Value, ctx: &ResolveContext) -> Vec<Result<(String, 
                     match lookup(key, ctx).as_ref().and_then(scalar_to_string) {
                         Some(s) => s,
                         None => {
-                            out.push(Err(format!("state key {key} could not be resolved")));
+                            out.push(Err(format!("key {key} could not be resolved")));
                             continue;
                         }
                     }
@@ -158,20 +163,42 @@ pub fn flatten_state(tree: &Value, ctx: &ResolveContext) -> Vec<Result<(String, 
                 };
                 let mut path = prefix.to_vec();
                 path.push(segment);
-                walk(child, &path, ctx, out);
+                walk(child, &path, ctx, leaf_is_segment, out);
             }
             return;
         }
 
-        let key = prefix.join(".");
-        let leaf = resolve_value(value, ctx)
-            .and_then(|v| scalar_to_string(&v).ok_or_else(|| format!("{key} has no value")));
-        out.push(leaf.map(|v| (key, v)));
+        if leaf_is_segment {
+            let mut path = prefix.to_vec();
+            match value.as_str() {
+                Some(last) => {
+                    path.push(last.to_string());
+                    out.push(Ok((path, Value::Null)));
+                }
+                None => out.push(Err(format!("{} needs a key name", prefix.join(".")))),
+            }
+            return;
+        }
+        out.push(resolve_value(value, ctx).map(|v| (prefix.to_vec(), v)));
     }
 
     let mut out = Vec::new();
-    walk(tree, &[], ctx, &mut out);
+    walk(tree, &[], ctx, leaf_is_segment, &mut out);
     out
+}
+
+/// Walks a nested mapping into flat dotted state keys and string values
+pub fn flatten_state(tree: &Value, ctx: &ResolveContext) -> Vec<Result<(String, String), String>> {
+    flatten_leaves(tree, ctx, false)
+        .into_iter()
+        .map(|leaf| {
+            let (segments, value) = leaf?;
+            let key = segments.join(".");
+            scalar_to_string(&value)
+                .map(|v| (key.clone(), v))
+                .ok_or_else(|| format!("{key} has no value"))
+        })
+        .collect()
 }
 
 #[cfg(test)]
