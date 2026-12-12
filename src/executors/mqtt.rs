@@ -1,12 +1,16 @@
 use core::time::Duration;
 use std::{sync::mpsc::Sender, thread::sleep};
 
-use log::{debug, error};
+use indexmap::IndexMap;
+use log::{debug, error, warn};
 use metrics::counter;
 use rumqttc::{Connection, Event, Incoming};
 use serde_json::json;
 
-use crate::events::{EventType, Events, ReferencingEvent};
+use crate::{
+    events::{EventType, Events, ReferencingEvent, data::Data},
+    resolve::ResolveContext,
+};
 
 pub fn mqtt_executor(
     mut connection: Connection,
@@ -66,7 +70,20 @@ fn handle_incoming(events: &Events, topic: &str, payload: &[u8]) -> Option<Refer
         })?;
 
     if let Some(mut event) = events.get_next_event(event_associated) {
-        event.merge(event_associated.data.clone());
+        let mut payload_data = Data::Empty;
+        payload_data.try_merge_bytes(payload);
+        let segments: Vec<String> = topic.split('/').map(str::to_string).collect();
+        let ctx = ResolveContext {
+            data: &payload_data,
+            args: &event_associated.incoming_args,
+            state: &IndexMap::new(),
+            metadata: &event_associated.metadata,
+            segments: &segments,
+        };
+        if let Err(e) = event_associated.deliver_to(&mut event, &ctx) {
+            warn!("Unable to deliver event={} {e}", event_associated.name);
+            return None;
+        }
         event.try_merge_bytes(payload);
         let mut metadata = event_associated.metadata.clone();
         metadata.merge(json!({"topic": topic, "topic_segments": topic.split('/').collect::<Vec<&str>>(), event_associated.name.as_str(): {"topic": topic, "segments": topic.split('/').collect::<Vec<&str>>() }}).into());
@@ -86,6 +103,7 @@ mod tests {
 
     use crate::events::{
         EventName, NextEvent,
+        data::Data,
         mqtt_subscribe::{MqttBodyMatch, MqttSubscribeEvent},
     };
 
@@ -133,6 +151,35 @@ mod tests {
 
         let event = handle_incoming(&events, "topic1", b"content4");
         assert_eq!(event.unwrap().next_event.as_deref().unwrap(), "expected");
+    }
+
+    #[test]
+    fn test_handle_incoming_delivers_args() {
+        let mut source = create_mqtt_event(
+            "source".to_string(),
+            Some("target".to_string()),
+            "a/b/+",
+            MqttBodyMatch::BodyContains("".to_string()),
+        );
+        source.args = [("room".to_string(), serde_json::json!("segments.2"))]
+            .into_iter()
+            .collect();
+        source.data = Data::Json(serde_json::json!({"room": "segments.2", "power": "data"}));
+        let target = create_mqtt_event(
+            "target".to_string(),
+            None,
+            "unused",
+            MqttBodyMatch::Body("x".to_string()),
+        );
+        let events = Events::new([source, target].into_iter().collect());
+
+        let event = handle_incoming(&events, "a/b/living", b"on").unwrap();
+
+        assert_eq!(event.incoming_args, serde_json::json!({"room": "living"}));
+        assert_eq!(
+            event.data,
+            serde_json::json!({"room": "living", "power": "on"})
+        );
     }
 
     fn create_mqtt_event(

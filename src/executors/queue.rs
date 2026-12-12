@@ -30,6 +30,7 @@ use crate::{
         EventType, Events, NextEvent, ReferencingEvent,
         data::{Data, Metadata, TemplateData},
     },
+    resolve::ResolveContext,
 };
 
 pub const STATE_KEY: &str = "queue_state";
@@ -51,6 +52,7 @@ pub fn event_executor(
     info!("Initial state {state:?}");
     let send_next_event = |data: Data,
                            metadata: Metadata,
+                           args: Value,
                            next_event_name: Option<String>,
                            event_id_suffix: Option<String>| {
         let Some(ref_event) = next_event_name else {
@@ -59,6 +61,7 @@ pub fn event_executor(
         if let Some(mut event_to_execute) = events.get_event_by_name(&ref_event) {
             event_to_execute.merge(data);
             event_to_execute.metadata.merge(metadata);
+            event_to_execute.incoming_args = args;
             if let Some(event_id) = event_id_suffix {
                 event_to_execute.overwrite_event_id(format!("{ref_event}_{event_id}"));
             }
@@ -87,7 +90,7 @@ pub fn event_executor(
                     data: &received.data,
                     metadata: &received.metadata,
                     state: &state,
-                    args: &Value::Null,
+                    args: &received.incoming_args,
                 };
                 for (k, v) in map {
                     #[cfg(feature = "handlebars")]
@@ -127,7 +130,21 @@ pub fn event_executor(
                 data: &received.data,
                 metadata: &received.metadata,
                 state: &state,
-                args: &Value::Null,
+                args: &received.incoming_args,
+            };
+
+            let outgoing_args = match received.resolve_args(&ResolveContext {
+                data: &received.data,
+                args: &received.incoming_args,
+                state: &state,
+                metadata: &received.metadata,
+                segments: &[],
+            }) {
+                Ok(args) => args,
+                Err(e) => {
+                    warn!("Unable to resolve args for event={} {e}", received.name);
+                    continue;
+                }
             };
 
             let next_event_name = match &received.next_event {
@@ -287,6 +304,7 @@ pub fn event_executor(
                                         send_next_event(
                                             received.data,
                                             received.metadata,
+                                            outgoing_args,
                                             next_event_name,
                                             None,
                                         );
@@ -445,6 +463,7 @@ pub fn event_executor(
                                 send_next_event(
                                     received.data,
                                     received.metadata,
+                                    outgoing_args,
                                     next_event_name,
                                     None,
                                 );
@@ -473,6 +492,7 @@ pub fn event_executor(
                         send_next_event(
                             data,
                             Metadata::default(),
+                            outgoing_args.clone(),
                             next_event_name.clone(),
                             format!("{i}").into(),
                         );
@@ -488,7 +508,13 @@ pub fn event_executor(
                 }
             }
 
-            send_next_event(received.data, received.metadata, next_event_name, None);
+            send_next_event(
+                received.data,
+                received.metadata,
+                outgoing_args,
+                next_event_name,
+                None,
+            );
         }
     });
 
@@ -515,6 +541,170 @@ mod tests {
     };
 
     use super::*;
+
+    static RUN_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn events_from_yaml(yaml: &str) -> Vec<ReferencingEvent> {
+        let map: crate::events::EventMap = serde_yaml::from_str(yaml).unwrap();
+        map.into_iter()
+            .map(|(name, mut event)| {
+                event.name = name;
+                event
+            })
+            .collect()
+    }
+
+    /// Runs the queue with `start` and returns the events that reached the
+    /// timer (events of type `time`) and the final state
+    fn run_chain(
+        yaml: &str,
+        start: &str,
+        data: Value,
+        state: &[(&str, &str)],
+    ) -> (Vec<ReferencingEvent>, QueueState) {
+        use crate::database::KeyValueStore;
+
+        let id = RUN_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("hvents_test_queue_{}_{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = crate::database::init(dir.to_str());
+        let initial: QueueState = state
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        store.insert(STATE_KEY, &initial).unwrap();
+
+        let events = events_from_yaml(yaml);
+        let mut first = events
+            .iter()
+            .find(|e| e.name == start)
+            .expect("start event")
+            .clone();
+        first.data = Data::Json(data);
+        let (timer_tx, timer_rx) = channel();
+        let (queue_tx, queue_rx) = channel();
+        queue_tx.send(first).unwrap();
+        let executor_store = store.clone();
+        spawn(move || {
+            let events = Events::new(events.into_iter().collect());
+            event_executor(
+                &events,
+                queue_rx,
+                queue_tx,
+                timer_tx,
+                executor_store,
+                None,
+                MqttPool::default(),
+                ClientPool::default(),
+                HttpQueuePool::default(),
+                &Handlebars::new(),
+            )
+            .unwrap();
+        });
+
+        let mut reached = Vec::new();
+        while let Ok(event) = timer_rx.recv_timeout(Duration::from_millis(300)) {
+            reached.push(event);
+        }
+        let state = store.get(STATE_KEY).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        (reached, state)
+    }
+
+    #[test]
+    fn test_args_reach_next_event_only() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {k: v}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].incoming_args, json!({"k": "v"}));
+
+        let yaml = r#"
+a:
+  forward: {}
+  args: {k: v}
+  next_event: b
+b:
+  forward: {}
+  next_event: c
+c:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].name, "c");
+        assert_eq!(reached[0].incoming_args, json!({}));
+    }
+
+    #[test]
+    fn test_declared_args_resolve_paths_in_queue() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {room: data.room, body: "1"}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({"room": "salionas"}), &[]);
+        assert_eq!(
+            reached[0].incoming_args,
+            json!({"room": "salionas", "body": "1"})
+        );
+    }
+
+    #[test]
+    fn test_unresolved_args_drop_the_event() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {x: data.missing}
+  next_event: b
+b:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert!(reached.is_empty());
+    }
+
+    #[test]
+    fn test_args_are_available_in_templates() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {target: c}
+  next_event: b
+b:
+  forward: {}
+  next_event_template: "{{ args.target }}"
+c:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].name, "c");
+    }
+
+    #[test]
+    fn test_args_pass_through_a_template_next_event() {
+        let yaml = r#"
+a:
+  forward: {}
+  args: {k: v}
+  next_event_template: c
+c:
+  time: now
+"#;
+        let (reached, _) = run_chain(yaml, "a", json!({}), &[]);
+        assert_eq!(reached[0].incoming_args, json!({"k": "v"}));
+    }
 
     #[test]
     fn test_executor() {

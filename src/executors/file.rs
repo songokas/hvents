@@ -3,6 +3,7 @@ use std::{
     sync::mpsc::{Receiver, Sender},
 };
 
+use indexmap::IndexMap;
 use log::{debug, error, warn};
 use metrics::counter;
 use notify::{
@@ -10,7 +11,10 @@ use notify::{
     event::{AccessKind, AccessMode, CreateKind, RemoveKind},
 };
 
-use crate::events::{EventType, Events, ReferencingEvent, file_changed::WatchKind};
+use crate::{
+    events::{EventType, Events, ReferencingEvent, data::Data, file_changed::WatchKind},
+    resolve::ResolveContext,
+};
 
 pub fn file_changed_executor(
     events: &Events,
@@ -66,7 +70,17 @@ fn handle_incoming(
     );
 
     if let Some(mut event) = events.get_next_event(change_event) {
-        event.merge(change_event.data.clone());
+        let ctx = ResolveContext {
+            data: &Data::Empty,
+            args: &change_event.incoming_args,
+            state: &IndexMap::new(),
+            metadata: &change_event.metadata,
+            segments: &[],
+        };
+        if let Err(e) = change_event.deliver_to(&mut event, &ctx) {
+            warn!("Unable to deliver event={} {e}", change_event.name);
+            return None;
+        }
         event.into()
     } else {
         debug!(

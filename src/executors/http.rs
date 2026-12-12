@@ -1,7 +1,7 @@
 use std::sync::mpsc::Sender;
 
 use anyhow::anyhow;
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use log::{debug, error, warn};
 use metrics::counter;
 use serde::Serialize;
@@ -12,6 +12,7 @@ use crate::{
     config::Headers,
     events::{EventType, Events, ReferencingEvent, api_listen::HttpQueue, data::Data},
     request_reponse::{RequestContent, ResponseContent},
+    resolve::ResolveContext,
 };
 
 pub fn http_executor(
@@ -183,7 +184,24 @@ fn handle_incoming(
         if let Some(c) = request_content.clone() {
             event.merge(c);
         }
-        event.merge(ref_event.data.clone());
+        let segments: Vec<String> = segments.iter().map(|s| s.to_string()).collect();
+        let request_data = request_content.clone().unwrap_or(Data::Empty);
+        let ctx = ResolveContext {
+            data: &request_data,
+            args: &ref_event.incoming_args,
+            state: &IndexMap::new(),
+            metadata: &ref_event.metadata,
+            segments: &segments,
+        };
+        if let Err(e) = ref_event.deliver_to(&mut event, &ctx) {
+            warn!("Unable to deliver event={} {e}", ref_event.name);
+            return ResponseData {
+                event: None,
+                data: response_content,
+                headers,
+            }
+            .into();
+        }
         let mut metadata = ref_event.metadata.clone();
         let mut meta = json!({"url": request.url(), "segments": segments, "remote_address": request.remote_addr()});
         meta[ref_event.name.as_str()] = meta.clone();

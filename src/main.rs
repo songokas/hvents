@@ -286,6 +286,12 @@ fn validate_events(
     if events.is_empty() {
         bail!("No events specified, please define at least one event");
     }
+    for (event, text) in events.lookalike_paths() {
+        warn!(
+            "Event {event} has \"{text}\" which looks like a misspelled path, it is used as plain text"
+        );
+    }
+
     // validate references
     for event in events.iter() {
         let Some(NextEvent::Name(name)) = &event.next_event else {

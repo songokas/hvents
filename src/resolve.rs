@@ -109,6 +109,23 @@ pub fn resolve_value(v: &Value, ctx: &ResolveContext) -> Result<Value, String> {
     })
 }
 
+/// Like `resolve_value` but a path that can not be resolved stays as it is,
+/// for plain data where such a string may be an ordinary value
+pub fn resolve_value_lenient(v: &Value, ctx: &ResolveContext) -> Value {
+    match v {
+        Value::String(s) if is_path(s) => lookup(s, ctx).unwrap_or_else(|| v.clone()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), resolve_value_lenient(v, ctx)))
+                .collect(),
+        ),
+        Value::Array(list) => {
+            Value::Array(list.iter().map(|v| resolve_value_lenient(v, ctx)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 fn scalar_to_string(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
@@ -277,6 +294,19 @@ mod tests {
 
         let error = resolve_value(&json!({"x": "data.missing"}), &f.ctx()).unwrap_err();
         assert!(error.contains("data.missing"), "{error}");
+    }
+
+    #[test]
+    fn test_resolve_value_lenient_keeps_unresolved_paths() {
+        let f = Fixture::new();
+        let resolved = resolve_value_lenient(
+            &json!({"room": "data.room", "kind": "state", "n": 1}),
+            &f.ctx(),
+        );
+        assert_eq!(
+            resolved,
+            json!({"room": "salionas", "kind": "state", "n": 1})
+        );
     }
 
     #[test]

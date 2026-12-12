@@ -29,6 +29,7 @@ use mqtt_unsubscribe::MqttUnsubscribeEvent;
 use period::PeriodEvent;
 use print::PrintEvent;
 use serde::{Deserialize, Serialize, de};
+use serde_json::Value;
 use std::{borrow::Borrow, hash::Hash, path::PathBuf};
 use time::{ExecuteTime, TimeEvent, str_to_time};
 
@@ -49,6 +50,7 @@ use mqtt_subscribe::MqttSubscribeEvent;
 use api_call::ApiCallEvent;
 
 use crate::events::{comparison::ComparisonEvent, print::Output};
+use crate::resolve::{ResolveContext, near_root, resolve_value, resolve_value_lenient};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,6 +144,15 @@ pub struct ReferencingEvent {
     pub data: Data,
     #[serde(default)]
     pub merge_data: MergePolicy,
+    /// Values handed to the next event only, paths are resolved when this event runs
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub args: IndexMap<String, Value>,
+    /// What the previous event handed over
+    #[serde(skip)]
+    pub incoming_args: Value,
+    /// Hands the incoming args on unchanged (generated forwarding events)
+    #[serde(skip)]
+    pub pass_args: bool,
 }
 
 // #[cfg(test)]
@@ -155,6 +166,9 @@ impl Default for ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
+            args: Default::default(),
+            incoming_args: Default::default(),
+            pass_args: Default::default(),
         }
     }
 }
@@ -251,7 +265,41 @@ impl ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
+            args: Default::default(),
+            incoming_args: Default::default(),
+            pass_args: true,
         }
+    }
+
+    /// Resolves the declared args against what is known while this event runs
+    pub fn resolve_args(&self, ctx: &ResolveContext) -> Result<Value, String> {
+        if self.pass_args {
+            return Ok(self.incoming_args.clone());
+        }
+        let args = self
+            .args
+            .iter()
+            .map(|(k, v)| Ok((k.clone(), resolve_value(v, ctx)?)))
+            .collect::<Result<serde_json::Map<_, _>, String>>()?;
+        Ok(Value::Object(args))
+    }
+
+    /// Hands args and data of this event over to the next event, used by
+    /// executors that start a chain
+    pub fn deliver_to(
+        &self,
+        next: &mut ReferencingEvent,
+        ctx: &ResolveContext,
+    ) -> Result<(), String> {
+        let args = self.resolve_args(ctx)?;
+        let data = match &self.data {
+            // data is plain content, a string that only looks like a path stays
+            Data::Json(v) => Data::Json(resolve_value_lenient(v, ctx)),
+            other => other.clone(),
+        };
+        next.incoming_args = args;
+        next.merge(data);
+        Ok(())
     }
 }
 
@@ -297,6 +345,34 @@ impl Events {
             Some(NextEvent::Name(s)) => self.0.get(s.as_str()).cloned(),
             None => None,
         }
+    }
+
+    /// Event names and strings in `args`/`data` that look like a misspelled path
+    pub fn lookalike_paths(&self) -> Vec<(String, String)> {
+        fn strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+            match value {
+                Value::String(s) => out.push(s),
+                Value::Array(list) => list.iter().for_each(|v| strings(v, out)),
+                Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+                _ => (),
+            }
+        }
+
+        let mut found = Vec::new();
+        for event in self.iter() {
+            let mut leaves = Vec::new();
+            event.args.values().for_each(|v| strings(v, &mut leaves));
+            if let Data::Json(data) = &event.data {
+                strings(data, &mut leaves);
+            }
+            found.extend(
+                leaves
+                    .into_iter()
+                    .filter(|s| near_root(s).is_some())
+                    .map(|s| (event.name.clone(), s.to_string())),
+            );
+        }
+        found
     }
 
     pub fn has_event_by_name(&self, name: &str) -> bool {
@@ -587,6 +663,93 @@ mod tests {
 
     use super::*;
 
+    fn resolve_ctx<'a>(
+        data: &'a Data,
+        args: &'a Value,
+        state: &'a IndexMap<String, String>,
+        metadata: &'a Metadata,
+        segments: &'a [String],
+    ) -> ResolveContext<'a> {
+        ResolveContext {
+            data,
+            args,
+            state,
+            metadata,
+            segments,
+        }
+    }
+
+    fn event_from_yaml(yaml: &str) -> ReferencingEvent {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn test_deliver_args_and_data() {
+        let source = event_from_yaml(
+            "forward: {}\nargs: {room: segments.1, body: '1'}\ndata: {room: data.room}",
+        );
+        let mut next = ReferencingEvent::default();
+        let (data, args, state, metadata) = (
+            Data::Json(json!({"room": "x"})),
+            Value::Null,
+            IndexMap::new(),
+            Metadata::default(),
+        );
+        let segments = vec!["hvac".to_string(), "salionas".to_string()];
+        let ctx = resolve_ctx(&data, &args, &state, &metadata, &segments);
+
+        source.deliver_to(&mut next, &ctx).unwrap();
+
+        assert_eq!(next.incoming_args, json!({"room": "salionas", "body": "1"}));
+        assert_eq!(next.data, json!({"room": "x"}));
+    }
+
+    #[test]
+    fn test_args_do_not_leak() {
+        let a = event_from_yaml("forward: {}\nargs: {k: v}");
+        let b = event_from_yaml("forward: {}");
+        let (data, state, metadata) = (Data::Empty, IndexMap::new(), Metadata::default());
+        let mut next_b = ReferencingEvent::default();
+        a.deliver_to(
+            &mut next_b,
+            &resolve_ctx(&data, &Value::Null, &state, &metadata, &[]),
+        )
+        .unwrap();
+        assert_eq!(next_b.incoming_args, json!({"k": "v"}));
+
+        let mut next_c = ReferencingEvent::default();
+        b.deliver_to(
+            &mut next_c,
+            &resolve_ctx(&data, &next_b.incoming_args, &state, &metadata, &[]),
+        )
+        .unwrap();
+        assert_eq!(next_c.incoming_args, json!({}));
+    }
+
+    #[test]
+    fn test_resolve_args_unresolved_path_is_error() {
+        let event = event_from_yaml("forward: {}\nargs: {x: data.missing}");
+        let (data, state, metadata) = (Data::Empty, IndexMap::new(), Metadata::default());
+        let error = event
+            .resolve_args(&resolve_ctx(&data, &Value::Null, &state, &metadata, &[]))
+            .unwrap_err();
+        assert!(error.contains("data.missing"), "{error}");
+    }
+
+    #[test]
+    fn test_lookalike_paths() {
+        let mut events = EventMap::new();
+        events.insert(
+            "e".to_string(),
+            event_from_yaml("forward: {}\nargs: {r: dta.room, ok: example.com, fine: data.room}"),
+        );
+        let events = Events::default().merge(events);
+        assert_eq!(
+            events.lookalike_paths(),
+            vec![("e".to_string(), "dta.room".to_string())]
+        );
+    }
+
     #[test]
     fn test_deserialize_pass_event_type() {
         let expected = ReferencingEvent {
@@ -601,6 +764,7 @@ mod tests {
             .into(),
             data: Data::Json(json!({"data1": "value1"})),
             merge_data: MergePolicy::Overwrite,
+            ..Default::default()
         };
         let yaml = r#"
                 forward:
@@ -639,6 +803,7 @@ mod tests {
             .into(),
             data: Data::String("datavalue".to_string()),
             merge_data: MergePolicy::No,
+            ..Default::default()
         };
         let yaml = r#"
                 name: test1

@@ -14,6 +14,7 @@ use crate::{
     config::now,
     database::KeyValueStore,
     events::{EventType, Events, ReferencingEvent, time::COOL_DOWN_DURATION},
+    resolve::ResolveContext,
 };
 
 /// Gap between executor ticks that is reported as a stall
@@ -164,10 +165,21 @@ pub fn timed_executor(
                 .expect("event must exist");
 
             fired_names.insert(current_event.name.clone(), Instant::now());
-            next_event.merge(current_event.data.clone());
-            next_event.metadata = current_event.metadata.clone();
-            debug!("Queue next event={}", next_event.event_id());
-            queue_tx.send(next_event)?;
+            let ctx = ResolveContext {
+                data: &current_event.data,
+                args: &current_event.incoming_args,
+                state: &IndexMap::new(),
+                metadata: &current_event.metadata,
+                segments: &[],
+            };
+            match current_event.deliver_to(&mut next_event, &ctx) {
+                Ok(()) => {
+                    next_event.metadata = current_event.metadata.clone();
+                    debug!("Queue next event={}", next_event.event_id());
+                    queue_tx.send(next_event)?;
+                }
+                Err(e) => warn!("Unable to deliver event={} {e}", current_event.name),
+            }
 
             if let EventType::Repeat(_) = &current_event.event_type {
                 debug!("Requeue same event={}", current_event.event_id());
