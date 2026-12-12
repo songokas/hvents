@@ -13,6 +13,7 @@ pub mod file_write;
 pub mod mqtt_publish;
 pub mod mqtt_subscribe;
 pub mod mqtt_unsubscribe;
+pub mod opening_hours;
 pub mod period;
 pub mod print;
 #[cfg(all(unix, feature = "evdev"))]
