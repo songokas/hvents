@@ -885,6 +885,7 @@ dependencies = [
  "serde_yaml",
  "strum",
  "sunrise",
+ "tempfile",
  "tiny_http",
 ]
 

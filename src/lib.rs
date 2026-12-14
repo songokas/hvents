@@ -5,6 +5,7 @@ pub mod events;
 pub mod executors;
 pub mod expression;
 pub mod gherkin;
+pub mod load;
 pub mod pools;
 #[cfg(feature = "handlebars")]
 pub mod renderer;
