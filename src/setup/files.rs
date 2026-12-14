@@ -93,6 +93,20 @@ pub fn section(text: &str, key: &str) -> Option<Range<usize>> {
     start.map(|start| start..end)
 }
 
+/// Everything in the main file but the events, which may be broken and are
+/// being fixed
+pub fn settings(text: &str) -> anyhow::Result<Config> {
+    let text = match section(text, "events") {
+        Some(range) => format!(
+            "{}events: {{}}\n{}",
+            &text[..range.start],
+            &text[range.end..]
+        ),
+        None => text.to_string(),
+    };
+    Ok(serde_yaml::from_str(text.trim_start_matches('\u{feff}'))?)
+}
+
 /// `new` with the line endings of `original`, browsers only send `\n`
 pub fn with_line_endings(original: &str, new: &str) -> String {
     let new = new.replace("\r\n", "\n");

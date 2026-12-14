@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    config::Config,
     load::{ConfigSource, load},
+    setup::files::settings,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -115,7 +115,7 @@ pub fn check(main: &Path, source: &dyn ConfigSource) -> Vec<Problem> {
     let Ok(text) = source.read(main) else {
         return problems;
     };
-    let Ok(config) = serde_yaml::from_str::<Config>(&text) else {
+    let Ok(config) = settings(&text) else {
         return problems;
     };
     if let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text)

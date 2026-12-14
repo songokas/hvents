@@ -13,7 +13,7 @@ use crate::{
     load::ConfigSource,
     setup::{
         check::{Problem, Severity},
-        files::{EditableFile, Part, section},
+        files::{EditableFile, Part, section, settings},
     },
 };
 
@@ -104,7 +104,7 @@ pub fn graph(files: &[EditableFile], source: &dyn ConfigSource) -> Graph {
     let config: Option<Config> = files
         .first()
         .and_then(|main| source.read(&main.path).ok())
-        .and_then(|text| serde_yaml::from_str(&text).ok());
+        .and_then(|text| settings(&text).ok());
 
     let mut graph = Graph::default();
     let mut seen: HashMap<String, &Path> = HashMap::new();

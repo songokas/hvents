@@ -39,11 +39,37 @@ struct CliArguments {
     config: PathBuf,
     #[arg(short, long, default_value = "info")]
     verbosity: String,
+    #[cfg(feature = "setup")]
+    #[arg(long, help = "Edit the configuration in a browser, no events are run")]
+    setup: bool,
+    #[cfg(feature = "setup")]
+    #[arg(
+        long,
+        requires = "setup",
+        help = "Address of the setup mode editor [default: 127.0.0.1:8992]"
+    )]
+    listen: Option<String>,
+    #[cfg(feature = "setup")]
+    #[arg(
+        long,
+        requires = "setup",
+        value_hint = ValueHint::FilePath,
+        help = "Page of the setup mode editor [default: index.html]"
+    )]
+    page: Option<PathBuf>,
 }
 
 fn main() -> Result<(), anyhow::Error> {
     let args = CliArguments::parse();
     env_logger::try_init_from_env(Env::default().default_filter_or(args.verbosity))?;
+    #[cfg(feature = "setup")]
+    if args.setup {
+        return hvents::setup::run(
+            &args.config,
+            args.listen.as_deref().unwrap_or("127.0.0.1:8992"),
+            &args.page.unwrap_or_else(|| "index.html".into()),
+        );
+    }
     let Loaded { config, events } = load(&args.config, &Disk)?;
     #[cfg(all(feature = "metrics", feature = "handlebars"))]
     let recorder = if let Some(m) = config.metrics {
