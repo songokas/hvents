@@ -94,6 +94,11 @@ assets = [
         "755",
     ],
     [
+        "index.html",
+        "opt/hvents/index.html",
+        "644",
+    ],
+    [
         "example.yaml",
         "opt/hvents/example.yaml",
         "644",

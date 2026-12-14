@@ -1,5 +1,6 @@
 import { request, takeToken } from "./api.js";
 import { draw, element } from "./diagram.js";
+import { open, openFile, setup } from "./editor.js";
 
 const status = document.getElementById("status");
 const problems = document.getElementById("problems");
@@ -18,7 +19,7 @@ function cards() {
       event.dynamic && "next: decided at run time",
       event.read_only && "read only",
     ].filter(Boolean),
-    open: () => {},
+    open: () => open(event),
   }));
   const unparsed = config.files
     .filter((file) => !file.parsed)
@@ -28,7 +29,7 @@ function cards() {
       kind: "can not be read",
       marks: [],
       className: "unparsed",
-      open: () => {},
+      open: () => openFile(file),
     }));
   return [...unparsed, ...events];
 }
@@ -43,7 +44,16 @@ function render() {
   showProblems(problems, config.problems);
   draw(canvas, cards(), config.links);
   status.textContent = `${config.events.length} events. No events are running in setup mode.`;
+  document.getElementById("add").hidden = false;
 }
+
+setup({
+  config: () => config,
+  replace: (changed) => {
+    config = changed;
+    render();
+  },
+});
 
 async function load() {
   const { status: code, answer } = await request("GET", "/api/config");

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- setup mode: `hvents --setup events.yaml` serves a browser editor that shows events and the links between them, checks and saves them. No events run in this mode. `--listen` (default `127.0.0.1:8992`) and `--page` (default `index.html`) change where it listens and which page it serves
+- cargo feature `setup`, enabled by default
+
+### Changed
+
+- `index.html` is the setup mode editor, it replaces the page that generated configuration from forms
+- the events JSON schema rejects unknown keys, events without exactly one type and both `next_event` and `next_event_template`
+- the deb package installs `/opt/hvents/index.html`
+
 ## [0.6.2] - 2026-12-12
 
 ### Added

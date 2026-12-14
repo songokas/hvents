@@ -2,6 +2,7 @@
 //! sections are read and replaced, the rest of it holds passwords
 
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
@@ -153,6 +154,75 @@ pub fn replace_section(text: &str, key: &str, new: &str) -> anyhow::Result<Strin
     Ok(result)
 }
 
+fn item_name(line: &str) -> Option<String> {
+    let value = line.trim_start().strip_prefix("- ")?;
+    serde_yaml::from_str(value).ok()
+}
+
+/// The `start_with` section with only the lines of changed names touched,
+/// `None` when it is not written as one name per line
+fn edited_list(current: &str, names: &[String]) -> Option<String> {
+    let mut lines: Vec<String> = current.split_inclusive('\n').map(String::from).collect();
+    let items: Vec<(usize, String)> = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(at, line)| Some((at, item_name(line)?)))
+        .collect();
+    let (last, indent) = items.last().map(|(at, _)| {
+        let line = &lines[*at];
+        (*at, line.len() - line.trim_start().len())
+    })?;
+    if names.is_empty() || !lines[0].trim_end().ends_with(':') {
+        return None;
+    }
+    let written = |name: &String| -> Option<String> {
+        Some(serde_yaml::to_string(name).ok()?.trim_end().to_string())
+    };
+    let ending = if current.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let renamed: Vec<usize> = (0..items.len())
+        .filter(|&i| names.get(i) != Some(&items[i].1))
+        .collect();
+    if let ([one], true) = (renamed.as_slice(), items.len() == names.len()) {
+        lines[items[*one].0] = format!("{:indent$}- {}{ending}", "", written(&names[*one])?);
+        return Some(lines.concat());
+    }
+
+    if !lines[last].ends_with('\n') {
+        lines[last].push_str(ending);
+    }
+    let added = names
+        .iter()
+        .filter(|name| !items.iter().any(|(_, item)| item == *name))
+        .map(|name| Some(format!("{:indent$}- {}{ending}", "", written(name)?)))
+        .collect::<Option<String>>()?;
+    lines.insert(last + 1, added);
+    for (at, name) in items.iter().rev() {
+        if !names.contains(name) {
+            lines.remove(*at);
+        }
+    }
+    Some(lines.concat())
+}
+
+/// Writes `names` as the `start_with` list of the main file
+pub fn set_start_with(text: &str, names: &[String]) -> anyhow::Result<String> {
+    let edited = section(text, "start_with")
+        .and_then(|range| edited_list(&text[range], names))
+        .and_then(|list| replace_section(text, "start_with", &list).ok())
+        .filter(|result| settings(result).is_ok_and(|config| config.start_with == names));
+    if let Some(result) = edited {
+        return Ok(result);
+    }
+    let list = serde_yaml::to_string(&HashMap::from([("start_with", names)]))?;
+    replace_section(text, "start_with", &list)
+}
+
 pub fn version(content: &str) -> String {
     let mut hasher = DefaultHasher::new();
     content.hash(&mut hasher);
@@ -246,6 +316,40 @@ mod tests {
         ] {
             assert!(replace_section(MAIN, "events", new).is_err(), "{new}");
         }
+    }
+
+    #[test]
+    fn start_with_keeps_its_comments_and_layout() {
+        let text =
+            "mqtt: {}\nstart_with:\n  # sensors\n  - a # first\n  # - off\n  - \"b\"\n  - c\n";
+        let set = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            set_start_with(text, &names).unwrap()
+        };
+
+        assert_eq!(set(&["a", "b", "c"]), text);
+        assert_eq!(set(&["a", "c"]), text.replace("  - \"b\"\n", ""));
+        assert_eq!(set(&["a", "b", "c", "d"]), format!("{text}  - d\n"));
+        // a renamed event stays where it was
+        assert_eq!(set(&["a", "x", "c"]), text.replace("\"b\"", "x"));
+    }
+
+    #[test]
+    fn start_with_in_other_shapes_is_written_again() {
+        let names = vec!["b".to_string(), "on: off".to_string()];
+        for text in [
+            "start_with: [a]\nmqtt: {}\n",
+            "mqtt: {}\n",
+            "start_with:\n  - a\nmqtt: {}\n",
+        ] {
+            let written = set_start_with(text, &names).unwrap();
+            assert_eq!(settings(&written).unwrap().start_with, names, "{written}");
+        }
+        let emptied = set_start_with("start_with:\n  - a\n", &[]).unwrap();
+        assert!(
+            settings(&emptied).unwrap().start_with.is_empty(),
+            "{emptied}"
+        );
     }
 
     #[test]

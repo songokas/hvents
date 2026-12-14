@@ -1,6 +1,6 @@
 //! The editor page and the requests it makes
 
-use std::{collections::HashMap, fs, io::Read, path::PathBuf};
+use std::{fs, io::Read, path::PathBuf};
 
 use anyhow::{Context as _, anyhow, bail};
 use log::{debug, error, warn};
@@ -14,8 +14,8 @@ use crate::{
     setup::{
         check::{Problem, Severity, check},
         files::{
-            EditableFile, Part, editable_files, replace_section, section, settings, version,
-            with_line_endings, write,
+            EditableFile, Part, editable_files, replace_section, section, set_start_with, settings,
+            version, with_line_endings, write,
         },
         graph::graph,
     },
@@ -180,13 +180,12 @@ fn candidate(ctx: &Context, edit: &Edit) -> Result<Vec<(PathBuf, String)>, Answe
         if version(&main) != start_with.version {
             return Err(changed_on_disk());
         }
-        let list = serde_yaml::to_string(&HashMap::from([("start_with", &start_with.names)]))
-            .map_err(|e| failure(500, e))?;
+        let names = &start_with.names;
         match changes.iter_mut().find(|(path, _)| *path == ctx.config) {
-            Some((_, new)) => *new = replace_section(new, "start_with", &list).map_err(refused)?,
+            Some((_, new)) => *new = set_start_with(new, names).map_err(refused)?,
             None => changes.push((
                 ctx.config.clone(),
-                replace_section(&main, "start_with", &list).map_err(refused)?,
+                set_start_with(&main, names).map_err(refused)?,
             )),
         }
     }

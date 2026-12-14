@@ -14,6 +14,9 @@ cargo test                     # Unit tests
 ./test test_all                # Full integration test suite (requires mosquitto)
 ./test test_<name>             # Single integration test (e.g. ./test test_mqtt, ./test test_api)
 
+# Setup mode editor, index.html is generated from web/ and committed
+cd web && npm ci && npm test && npm run build
+
 # Lint / Format
 cargo fmt                      # Auto-format
 cargo fmt --check              # Check formatting (used in CI)

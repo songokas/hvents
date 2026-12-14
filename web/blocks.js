@@ -109,7 +109,7 @@ export function getEvent(text, root, key) {
 }
 
 /** The name of a block, which has to be exactly one `name:` entry */
-function blockName(block) {
+export function blockName(block) {
   const document = parse(block);
   const map = document.contents;
   const single = isMap(map) && !map.flow && map.items.length === 1;

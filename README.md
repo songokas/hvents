@@ -159,6 +159,35 @@ Working directory /opt/hvents
 systemctl start hvents
 ```
 
+## Setup mode
+
+See all events with the links between them and edit them in a browser
+
+```bash
+hvents --setup events.yaml
+```
+
+No events run in this mode and nothing connects to mqtt or devices. Open the link it prints, it contains a
+token that changes on every start. Press an event to edit its YAML, `Check` runs the same checks as a
+normal start plus the [events schema](hvents.schema.events.json), `Save` is refused while they fail. The
+previous content is kept in `<file>.bak`. Restart hvents to use the changes.
+
+- it listens on `127.0.0.1:8992`, from another machine use a tunnel: `ssh -L 8992:127.0.0.1:8992 host`
+- `--listen 0.0.0.0:8992` makes it reachable over the network. The connection is not encrypted, anyone who
+  sees the token can change what the machine runs
+- the page is read from `index.html` in the current directory, `--page` points somewhere else
+- run it from the same directory as the service and as a user that can write the files, with the deb package:
+
+```bash
+cd /opt/hvents && sudo -u hvents hvents --setup events.yaml
+```
+
+The main file is only shown and changed in its `events` and `start_with` sections, settings such as mqtt
+passwords are not sent to the browser. Connections that only go through the state are not drawn, renaming
+an event does not update what refers to it.
+
+The page is built from [web](web) with `npm ci && npm run build`, building hvents does not need it.
+
 ## Available events
 
 ### Publish to mqtt topic
