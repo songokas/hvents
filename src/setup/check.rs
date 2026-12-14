@@ -50,6 +50,10 @@ static SCHEMA: LazyLock<Validator> = LazyLock::new(|| {
 /// Schema errors of a mapping of events, every message starts with the event name
 pub fn schema_problems(events_yaml: &serde_yaml::Value) -> Vec<Problem> {
     let events = to_json(events_yaml);
+    // a file or section without any events
+    if events.is_null() {
+        return Vec::new();
+    }
     SCHEMA
         .iter_errors(&events)
         .map(|error| {

@@ -5,3 +5,4 @@ config/
 events.yaml
 dist/
 planning/
+web/node_modules/

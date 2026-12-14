@@ -532,6 +532,20 @@ mod tests {
     }
 
     #[test]
+    fn an_event_file_can_be_emptied() {
+        let setup = Setup::new();
+        for text in ["", "# nothing left\n"] {
+            let mut body = setup.edit(1, text);
+            body["start_with"] = json!({
+                "names": [],
+                "version": setup.config()["start_with"]["version"],
+            });
+            let (status, answer) = setup.request("POST", "/api/save", body);
+            assert_eq!(status, 200, "{text:?} {answer}");
+        }
+    }
+
+    #[test]
     fn a_broken_main_event_can_be_fixed() {
         let setup = Setup::new();
         let broken = setup
