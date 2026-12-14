@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - paths (`data.room`, `args.body`, `state.a.b`, `segments.1`, `metadata.x`) as values in `args`, `data`, `state` and `comparison`, see README
 - nested `state` blocks written to dotted keys, `state: {data.room: {power: data.power}}`
 - `comparison` with numeric operators (`eq`, `ne`, `lt`, `gt`, `lte`, `gte`), `missing`, `all` and `any`; the previous form still works
-- `next_event` can be a list of events
+- `next_events` takes a list of events, in events and in `rules` cases; `next_event` takes one name
 - `period` can be a path to opening hours, e.g. `period: data.hours`
 - `args` are available in templates
 - example `examples/thermostat.yaml`

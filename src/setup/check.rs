@@ -72,7 +72,8 @@ pub fn schema_problems(events_yaml: &serde_yaml::Value) -> Vec<Problem> {
                         "has more than one event type".to_string()
                     }
                     ValidationErrorKind::Not { .. } => {
-                        "has both next_event and next_event_template".to_string()
+                        "use only one of next_event, next_events and next_event_template"
+                            .to_string()
                     }
                     _ => error.to_string(),
                 };
@@ -195,6 +196,11 @@ mod tests {
             "a: {rules: {cases: [{when: 'data.x == 1', next_event: a, agrs: {}}]}}",
             "a: {comparison: {lt: {stat: {x: 1}}}}",
             "a: {next_event: b}",
+            "a: {forward: , next_event: [b, c]}",
+            "a: {forward: , next_events: b}",
+            "a: {forward: , next_event: b, next_events: [c]}",
+            "a: {rules: [{when: 'data.x == 1', next_event: [a]}]}",
+            "a: {rules: [{when: 'data.x == 1'}]}",
         ] {
             let problems = schema_problems(&serde_yaml::from_str(yaml).unwrap());
             assert!(

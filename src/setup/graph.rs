@@ -191,7 +191,7 @@ mod tests {
             "groups: {p: g.yaml}\n",
             &[(
                 "g.yaml",
-                "a: {forward: , next_event: [b, c]}\n\
+                "a: {forward: , next_events: [b, c]}\n\
                  b: {forward: }\n\
                  c: {rules: {cases: [{when: data.x == 1, next_event: b}]}}\n",
             )],

@@ -890,7 +890,7 @@ end:
 a:
   forward: {}
   args: {k: v}
-  next_event: [b, c]
+  next_events: [b, c]
 b:
   time: now
 c:
@@ -911,7 +911,7 @@ c:
         let yaml = r#"
 a:
   forward: {}
-  next_event: [fails, passes]
+  next_events: [fails, passes]
 fails:
   comparison:
     eq: {state: {x: "2"}}
@@ -1029,7 +1029,7 @@ check_hot:
             map.insert(name.clone(), event.clone());
         }
         events["tick"] =
-            serde_yaml::from_str("{forward: {}, next_event: [check_cold, check_hot]}").unwrap();
+            serde_yaml::from_str("{forward: {}, next_events: [check_cold, check_hot]}").unwrap();
         serde_yaml::to_string(&events).unwrap()
     }
 
@@ -1233,7 +1233,7 @@ never: {time: now}
 decide:
   rules:
     - when: data.x == 1
-      next_event: [a, b]
+      next_events: [a, b]
 a: {time: now}
 b: {time: now}
 "#;

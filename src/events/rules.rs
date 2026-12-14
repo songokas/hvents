@@ -3,7 +3,7 @@ use std::{cell::RefCell, fmt, sync::OnceLock};
 use indexmap::IndexMap;
 use log::{debug, warn};
 use serde::{
-    Deserialize, Deserializer, Serialize,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{self, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 use serde_json::Value;
@@ -14,7 +14,7 @@ use crate::{
     resolve::{ROOTS, ResolveContext, is_path, lookup, resolve_value},
 };
 
-use super::EventName;
+use super::{EventName, NextEvent, deserialize_next_event};
 
 /// Ordered cases, the first one that is true decides where the chain goes.
 /// Written as a plain list of cases or with a `scope` next to `cases`.
@@ -33,7 +33,12 @@ pub type RulesScope = IndexMap<Scope, String>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rule {
     pub when: String,
-    #[serde(deserialize_with = "one_or_many")]
+    /// Written as `next_event` or `next_events`
+    #[serde(
+        flatten,
+        deserialize_with = "deserialize_targets",
+        serialize_with = "serialize_targets"
+    )]
     pub next_event: Vec<EventName>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub args: IndexMap<String, Value>,
@@ -42,17 +47,28 @@ pub struct Rule {
     compiled: OnceLock<Result<Expr, String>>,
 }
 
-fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<EventName>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum OneOrMany {
-        One(EventName),
-        Many(Vec<EventName>),
-    }
-    Ok(match OneOrMany::deserialize(deserializer)? {
-        OneOrMany::One(name) => vec![name],
-        OneOrMany::Many(names) => names,
+fn deserialize_targets<'de, D>(deserializer: D) -> Result<Vec<EventName>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match deserialize_next_event(deserializer)? {
+        Some(NextEvent::Template(_)) => {
+            return Err(de::Error::custom(
+                "rules take next_event or next_events, not a template",
+            ));
+        }
+        Some(next) => next.names().to_vec(),
+        // reported with the rule number when the events are validated
+        None => Vec::new(),
     })
+}
+
+fn serialize_targets<S: Serializer>(names: &[EventName], serializer: S) -> Result<S::Ok, S::Error> {
+    match names {
+        [name] => NextEvent::Name(name.clone()),
+        names => NextEvent::Names(names.to_vec()),
+    }
+    .serialize(serializer)
 }
 
 impl<'de> Deserialize<'de> for RulesEvent {
@@ -257,7 +273,7 @@ rules:
     - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
       next_event: turn_off_again
     - when: temperature < 20.5
-      next_event: [can_turn_on, log_cold]
+      next_events: [can_turn_on, log_cold]
       args: { reason: cold, room: data.room }
 "#;
 
@@ -303,7 +319,7 @@ rules:
         let e = error("rules: []");
         assert!(e.contains("decide") && e.contains("no rules"), "{e}");
 
-        let e = error("rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: []}]}");
+        let e = error("rules: {scope: {state: x}, cases: [{when: 'a == 1', next_events: []}]}");
         assert!(e.contains("rule 1") && e.contains("next_event"), "{e}");
 
         let e = error("rules: [{when: 'temperature < 1', next_event: b}]");

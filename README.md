@@ -503,7 +503,7 @@ comparison:
 ### Rules
 
 For decisions with several conditions, `rules` is easier to read than nested comparisons. The rules are tried in order and the first
-one whose `when` is true sends the chain to its `next_event` (a name or a list). If none matches the chain stops.
+one whose `when` is true sends the chain to its `next_event` or `next_events`. If none matches the chain stops.
 
 ```yaml
 decide_power:
@@ -537,12 +537,12 @@ The same decision with `comparison` needs `all`, `any` and nested keys, see [App
 
 ### Next event list
 
-`next_event` can be a list, every event in it gets the same data and args and decides on its own, for example with a comparison, whether it continues
+`next_events` takes a list, `next_event` a single name. Every event in the list gets the same data and args and decides on its own, for example with a comparison, whether it continues
 
 ```yaml
 schedule_heating:
   repeat: in 10 minutes
-  next_event: [check_temperature, check_battery]
+  next_events: [check_temperature, check_battery]
 ```
 
 ## Template data

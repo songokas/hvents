@@ -14,7 +14,7 @@ events:
       - { room: bedroom, hours: "6:30-21:00" }
       - { room: kids_room, hours: "0:30-21:00" }
       - { room: study, hours: "0:30-21:00" }
-    next_event: [schedule_heating, schedule_turn_off]
+    next_events: [schedule_heating, schedule_turn_off]
 
   # control loop
 

@@ -148,7 +148,7 @@ fn validate_events(
             continue;
         };
         if matches!(next_event, NextEvent::Names(names) if names.is_empty()) {
-            bail!("next_event of {} must not be an empty list", event.name);
+            bail!("next_events of {} must not be an empty list", event.name);
         }
         for name in next_event.names() {
             if !events.has_event_by_name(name) {
@@ -235,11 +235,11 @@ mod tests {
 
     #[test]
     fn test_validate_checks_every_next_event_name() {
-        let error = validate("a: {forward: {}, next_event: [b, nope]}\nb: {forward: {}}")
+        let error = validate("a: {forward: {}, next_events: [b, nope]}\nb: {forward: {}}")
             .unwrap_err()
             .to_string();
         assert!(error.contains("nope"), "{error}");
-        validate("a: {forward: {}, next_event: [b, c]}\nb: {forward: {}}\nc: {forward: {}}")
+        validate("a: {forward: {}, next_events: [b, c]}\nb: {forward: {}}\nc: {forward: {}}")
             .unwrap();
     }
 
@@ -262,7 +262,7 @@ mod tests {
         assert!(e.contains("column 4") && e.contains("rule 1"), "{e}");
 
         validate(
-            "r: {rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: [b, c]}]}}\nb: {forward: {}}\nc: {forward: {}}",
+            "r: {rules: {scope: {state: x}, cases: [{when: 'a == 1', next_events: [b, c]}]}}\nb: {forward: {}}\nc: {forward: {}}",
         )
         .unwrap();
     }
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn test_validate_rejects_a_rule_that_targets_its_own_event() {
         let e =
-            validate("r: {rules: [{when: 'data.x == 1', next_event: [a, r]}]}\na: {forward: {}}")
+            validate("r: {rules: [{when: 'data.x == 1', next_events: [a, r]}]}\na: {forward: {}}")
                 .unwrap_err()
                 .to_string();
         assert!(e.contains("itself") && e.contains("r"), "{e}");
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn test_validate_rejects_an_empty_next_event_list() {
-        let error = validate("a: {forward: {}, next_event: []}")
+        let error = validate("a: {forward: {}, next_events: []}")
             .unwrap_err()
             .to_string();
         assert!(error.contains("empty list"), "{error}");

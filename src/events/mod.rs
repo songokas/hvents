@@ -174,7 +174,7 @@ pub struct ReferencingEvent {
     #[serde(flatten)]
     #[serde(deserialize_with = "deserialize_event_type")]
     pub event_type: EventType,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "deserialize_next_event")]
     pub next_event: Option<NextEvent>,
     #[serde(default)]
     pub metadata: Metadata,
@@ -222,49 +222,51 @@ pub struct StateData {
     pub values: IndexMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(try_from = "RawNextEvent")]
+#[derive(Debug, Clone, Serialize)]
 pub enum NextEvent {
     #[serde(rename = "next_event")]
     Name(EventName),
     /// Every event in the list gets the same data and args
-    #[serde(rename = "next_event")]
+    #[serde(rename = "next_events")]
     Names(Vec<EventName>),
     #[serde(rename = "next_event_template")]
     Template(String),
 }
 
-/// How a next event is written in the configuration
-#[derive(Deserialize)]
-enum RawNextEvent {
-    #[serde(rename = "next_event")]
-    Name(NameOrNames),
-    #[serde(rename = "next_event_template")]
-    Template(String),
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum NameOrNames {
-    One(EventName),
-    Many(Vec<EventName>),
-}
-
-impl TryFrom<RawNextEvent> for NextEvent {
-    type Error = String;
-
-    fn try_from(raw: RawNextEvent) -> Result<Self, Self::Error> {
-        Ok(match raw {
-            RawNextEvent::Template(t) => NextEvent::Template(t),
-            RawNextEvent::Name(NameOrNames::One(name)) => NextEvent::Name(name),
-            // an empty list is kept and rejected when the events are validated, a
-            // parse error here would silently turn into "no next event"
-            RawNextEvent::Name(NameOrNames::Many(mut names)) => match names.len() {
-                1 => NextEvent::Name(names.remove(0)),
-                _ => NextEvent::Names(names),
-            },
-        })
+/// Reads whichever of the keys names what follows, at most one can be used.
+/// An empty list is kept and rejected when the events are validated
+pub(crate) fn deserialize_next_event<'de, D>(deserializer: D) -> Result<Option<NextEvent>, D::Error>
+where
+    D: de::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    struct Keys {
+        next_event: Option<EventName>,
+        next_events: Option<Vec<EventName>>,
+        next_event_template: Option<String>,
     }
+
+    let keys = Keys::deserialize(deserializer).map_err(|e| {
+        de::Error::custom(format!(
+            "next_event takes one name, next_events a list of names: {e}"
+        ))
+    })?;
+    Ok(
+        match (keys.next_event, keys.next_events, keys.next_event_template) {
+            (None, None, None) => None,
+            (Some(name), None, None) => Some(NextEvent::Name(name)),
+            (None, Some(mut names), None) if names.len() == 1 => {
+                Some(NextEvent::Name(names.remove(0)))
+            }
+            (None, Some(names), None) => Some(NextEvent::Names(names)),
+            (None, None, Some(template)) => Some(NextEvent::Template(template)),
+            _ => {
+                return Err(de::Error::custom(
+                    "use only one of next_event, next_events and next_event_template",
+                ));
+            }
+        },
+    )
 }
 
 impl NextEvent {
@@ -876,23 +878,62 @@ mod tests {
     fn test_next_event_forms() {
         let next = |yaml: &str| event_from_yaml(&format!("forward: {{}}\n{yaml}")).next_event;
         assert!(matches!(next("next_event: a"), Some(NextEvent::Name(n)) if n == "a"));
-        assert!(matches!(next("next_event: [a, b]"), Some(NextEvent::Names(n)) if n == ["a", "b"]));
-        assert!(matches!(next("next_event: [a]"), Some(NextEvent::Name(n)) if n == "a"));
+        assert!(
+            matches!(next("next_events: [a, b]"), Some(NextEvent::Names(n)) if n == ["a", "b"])
+        );
+        assert!(matches!(next("next_events: [a]"), Some(NextEvent::Name(n)) if n == "a"));
         assert!(matches!(
             next("next_event_template: '{{x}}'"),
             Some(NextEvent::Template(_))
         ));
         assert!(next("").is_none());
-        assert!(matches!(next("next_event: []"), Some(NextEvent::Names(n)) if n.is_empty()));
+        assert!(matches!(next("next_events: []"), Some(NextEvent::Names(n)) if n.is_empty()));
     }
 
     #[test]
-    fn test_next_event_list_serialises_as_next_event() {
-        let event = event_from_yaml("forward: {}\nnext_event: [a, b]");
+    fn test_next_event_mistakes_are_errors() {
+        for yaml in [
+            "next_event: [a, b]",
+            "next_events: a",
+            "next_event: a\nnext_events: [b]",
+            "next_event: a\nnext_event_template: x",
+            "next_events: [a]\nnext_event_template: x",
+        ] {
+            let error = serde_yaml::from_str::<ReferencingEvent>(&format!("forward: {{}}\n{yaml}"))
+                .expect_err(yaml)
+                .to_string();
+            assert!(error.contains("next_events"), "{yaml}: {error}");
+        }
+        // errors of a rule are reported like any other invalid event field
+        for yaml in [
+            "rules: [{when: 'data.x == 1', next_event: [a, b]}]",
+            "rules: [{when: 'data.x == 1', next_event: a, next_events: [b]}]",
+        ] {
+            assert!(
+                serde_yaml::from_str::<ReferencingEvent>(yaml).is_err(),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_next_events_serialise_and_load_again() {
+        let event = event_from_yaml("forward: {}\nnext_events: [a, b]");
         let yaml = serde_yaml::to_string(&event).unwrap();
-        assert!(yaml.contains("next_event:"), "{yaml}");
+        assert!(yaml.contains("next_events:"), "{yaml}");
         let again: ReferencingEvent = serde_yaml::from_str(&yaml).unwrap();
         assert!(matches!(again.next_event, Some(NextEvent::Names(n)) if n == ["a", "b"]));
+
+        let rules = event_from_yaml(
+            "rules: [{when: 'data.x == 1', next_events: [a, b]}, {when: 'data.x == 2', next_event: c}]",
+        );
+        let yaml = serde_yaml::to_string(&rules).unwrap();
+        let again: ReferencingEvent = serde_yaml::from_str(&yaml).unwrap();
+        let EventType::Rules(again) = again.event_type else {
+            panic!("expected rules: {yaml}");
+        };
+        assert_eq!(again.cases[0].next_event, ["a", "b"]);
+        assert_eq!(again.cases[1].next_event, ["c"]);
     }
 
     #[test]
@@ -900,7 +941,7 @@ mod tests {
         let mut map = EventMap::new();
         map.insert(
             "a".to_string(),
-            event_from_yaml("forward: {}\nnext_event: [b, c]"),
+            event_from_yaml("forward: {}\nnext_events: [b, c]"),
         );
         let events = Events::default().merge(map);
         let source = events.get_event_by_name("a").unwrap();
@@ -918,7 +959,7 @@ mod tests {
         map.insert(
             "r".to_string(),
             event_from_yaml(
-                "rules: [{when: 'data.x == 1', next_event: [b, c]}, {when: 'data.x == 2', next_event: d}]",
+                "rules: [{when: 'data.x == 1', next_events: [b, c]}, {when: 'data.x == 2', next_event: d}]",
             ),
         );
         let events = Events::default().merge_with_prefix(map, "p");
@@ -935,7 +976,7 @@ mod tests {
         let mut map = EventMap::new();
         map.insert(
             "a".to_string(),
-            event_from_yaml("forward: {}\nnext_event: [b, c]"),
+            event_from_yaml("forward: {}\nnext_events: [b, c]"),
         );
         let events = Events::default().merge_with_prefix(map, "p");
         let event = events.get_event_by_name("p_a").unwrap();

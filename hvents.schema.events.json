@@ -437,19 +437,16 @@
                     ]
                 },
                 "next_event": {
-                    "oneOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            },
-                            "minItems": 1
-                        }
-                    ],
-                    "description": "event name or a list of events that all get the data and args"
+                    "type": "string",
+                    "description": "the event that follows"
+                },
+                "next_events": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "minItems": 1,
+                    "description": "events that all get the data and args"
                 },
                 "next_event_template": {
                     "type": "string"
@@ -498,28 +495,35 @@
                                         "description": "expression, e.g. temperature > 21.5 and internal_state == \"on\""
                                     },
                                     "next_event": {
-                                        "oneOf": [
-                                            {
-                                                "type": "string"
-                                            },
-                                            {
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "string"
-                                                },
-                                                "minItems": 1
-                                            }
-                                        ]
+                                        "type": "string"
+                                    },
+                                    "next_events": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "minItems": 1
                                     },
                                     "args": {
                                         "type": "object"
                                     }
                                 },
                                 "required": [
-                                    "when",
-                                    "next_event"
+                                    "when"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "oneOf": [
+                                    {
+                                        "required": [
+                                            "next_event"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "next_events"
+                                        ]
+                                    }
+                                ]
                             }
                         },
                         {
@@ -553,28 +557,35 @@
                                                 "description": "expression, e.g. temperature > 21.5 and internal_state == \"on\""
                                             },
                                             "next_event": {
-                                                "oneOf": [
-                                                    {
-                                                        "type": "string"
-                                                    },
-                                                    {
-                                                        "type": "array",
-                                                        "items": {
-                                                            "type": "string"
-                                                        },
-                                                        "minItems": 1
-                                                    }
-                                                ]
+                                                "type": "string"
+                                            },
+                                            "next_events": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "minItems": 1
                                             },
                                             "args": {
                                                 "type": "object"
                                             }
                                         },
                                         "required": [
-                                            "when",
-                                            "next_event"
+                                            "when"
                                         ],
-                                        "additionalProperties": false
+                                        "additionalProperties": false,
+                                        "oneOf": [
+                                            {
+                                                "required": [
+                                                    "next_event"
+                                                ]
+                                            },
+                                            {
+                                                "required": [
+                                                    "next_events"
+                                                ]
+                                            }
+                                        ]
                                     }
                                 }
                             },
@@ -705,9 +716,25 @@
                 }
             ],
             "not": {
-                "required": [
-                    "next_event",
-                    "next_event_template"
+                "anyOf": [
+                    {
+                        "required": [
+                            "next_event",
+                            "next_events"
+                        ]
+                    },
+                    {
+                        "required": [
+                            "next_event",
+                            "next_event_template"
+                        ]
+                    },
+                    {
+                        "required": [
+                            "next_events",
+                            "next_event_template"
+                        ]
+                    }
                 ],
                 "type": "object"
             }
