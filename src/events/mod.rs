@@ -97,6 +97,42 @@ pub enum EventType {
     Rules(rules::RulesEvent),
 }
 
+impl EventType {
+    /// The key the type is written with in the configuration, `Display` is
+    /// what metrics are labelled with and differs
+    pub fn key(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "rumqttc")]
+            Self::MqttPublish(_) => "mqtt_publish",
+            #[cfg(feature = "rumqttc")]
+            Self::MqttSubscribe(_) => "mqtt_subscribe",
+            #[cfg(feature = "rumqttc")]
+            Self::MqttUnsubscribe(_) => "mqtt_unsubscribe",
+            Self::Time(_) => "time",
+            Self::Repeat(_) => "repeat",
+            Self::Period(_) => "period",
+            #[cfg(feature = "reqwest")]
+            Self::ApiCall(_) => "api_call",
+            #[cfg(feature = "tiny_http")]
+            Self::ApiListen(_) => "api_listen",
+            Self::FileRead(_) => "file_read",
+            Self::FileWrite(_) => "file_write",
+            #[cfg(feature = "notify")]
+            Self::Watch(_) => "watch",
+            #[cfg(feature = "notify")]
+            Self::FileChanged(_) => "file_changed",
+            Self::Execute(_) => "execute",
+            Self::Print(_) => "print",
+            Self::ForwardData(_) => "forward_data",
+            Self::Forward => "forward",
+            #[cfg(all(unix, feature = "evdev"))]
+            Self::ScanCodeRead(_) => "scan_code_read",
+            Self::Comparison(_) => "comparison",
+            Self::Rules(_) => "rules",
+        }
+    }
+}
+
 impl Display for EventType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
