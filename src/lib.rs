@@ -11,4 +11,6 @@ pub mod pools;
 pub mod renderer;
 pub mod request_reponse;
 pub mod resolve;
+#[cfg(feature = "setup")]
+pub mod setup;
 pub mod sun_time;

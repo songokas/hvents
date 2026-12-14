@@ -36,6 +36,8 @@ cucumber-expressions = { version = "0.5", features = ["into-regex"] }
 gherkin = "0.15"
 regex = "1.12"
 strum = { version = "0.27", features = ["derive"] }
+jsonschema = { version = "0.66.0", default-features = false, optional = true }
+getrandom = { version = "0.4.4", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 evdev = { version = "0.12", default-features = false, features = [
@@ -50,6 +52,7 @@ tempfile = "3.27.0"
 [features]
 
 metrics = ["otlp-metrics-exporter"]
+setup = ["tiny_http", "dep:jsonschema", "dep:getrandom"]
 default = [
     "metrics",
     "reqwest",
@@ -58,7 +61,10 @@ default = [
     "rumqttc",
     "handlebars",
     "tiny_http",
+    "setup",
 ]
+jsonschema = ["dep:jsonschema"]
+getrandom = ["dep:getrandom"]
 
 [profile.release]
 panic = 'abort'

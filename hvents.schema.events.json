@@ -18,8 +18,18 @@
                             "items": {
                                 "type": "string"
                             }
+                        },
+                        "replace_args": {
+                            "type": "object"
+                        },
+                        "vars": {
+                            "type": "object"
+                        },
+                        "data_type": {
+                            "$ref": "#/$defs/data_type"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "mqtt_subscribe": {
                     "type": [
@@ -62,8 +72,12 @@
                             "default": 0.5,
                             "minimum": 0.0,
                             "maximum": 1.0
+                        },
+                        "pool_id": {
+                            "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "mqtt_publish": {
                     "type": [
@@ -83,7 +97,8 @@
                         "pool_id": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "mqtt_unsubscribe": {
                     "type": [
@@ -100,7 +115,8 @@
                     },
                     "required": [
                         "topic"
-                    ]
+                    ],
+                    "additionalProperties": false
                 },
                 "repeat": {
                     "type": [
@@ -114,7 +130,8 @@
                         "event_id": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "time": {
                     "type": [
@@ -128,7 +145,8 @@
                         "event_id": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "period": {
                     "oneOf": [
@@ -146,7 +164,12 @@
                                 "to": {
                                     "type": "string"
                                 }
-                            }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                                "from",
+                                "to"
+                            ]
                         },
                         {
                             "type": "array",
@@ -166,7 +189,12 @@
                                             "to": {
                                                 "type": "string"
                                             }
-                                        }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "from",
+                                            "to"
+                                        ]
                                     }
                                 ]
                             }
@@ -185,7 +213,8 @@
                         "data_type": {
                             "$ref": "#/$defs/data_type"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "api_call": {
                     "type": [
@@ -220,7 +249,8 @@
                         "pool_id": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "api_listen": {
                     "type": "object",
@@ -257,8 +287,15 @@
                         "pool_id": {
                             "type": "string",
                             "description": "Listener name"
+                        },
+                        "action": {
+                            "enum": [
+                                "start",
+                                "stop"
+                            ]
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "file_write": {
                     "type": [
@@ -275,7 +312,8 @@
                                 "truncate"
                             ]
                         }
-                    }
+                    },
+                    "additionalProperties": false
                 },
                 "watch": {
                     "type": [
@@ -298,7 +336,8 @@
                     },
                     "required": [
                         "path"
-                    ]
+                    ],
+                    "additionalProperties": false
                 },
                 "file_changed": {
                     "type": [
@@ -319,7 +358,8 @@
                     },
                     "required": [
                         "path"
-                    ]
+                    ],
+                    "additionalProperties": false
                 },
                 "comparison": {
                     "oneOf": [
@@ -353,7 +393,8 @@
                                 "key",
                                 "operation",
                                 "value"
-                            ]
+                            ],
+                            "additionalProperties": false
                         },
                         {
                             "$ref": "#/$defs/condition"
@@ -383,7 +424,12 @@
                         "template": {
                             "type": "string"
                         }
-                    }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                        "output",
+                        "template"
+                    ]
                 },
                 "forward_data": {
                     "type": [
@@ -417,10 +463,7 @@
                     ]
                 },
                 "data": {
-                    "type": [
-                        "string",
-                        "object"
-                    ]
+                    "description": "data of the event, any value"
                 },
                 "metadata": {
                     "type": "object"
@@ -443,7 +486,7 @@
                 },
                 "rules": {
                     "oneOf": [
-        {
+                        {
                             "type": "array",
                             "description": "tried in order, the first rule whose when is true decides the next event",
                             "minItems": 1,
@@ -475,7 +518,8 @@
                                 "required": [
                                     "when",
                                     "next_event"
-                                ]
+                                ],
+                                "additionalProperties": false
                             }
                         },
                         {
@@ -529,7 +573,8 @@
                                         "required": [
                                             "when",
                                             "next_event"
-                                        ]
+                                        ],
+                                        "additionalProperties": false
                                     }
                                 }
                             },
@@ -540,6 +585,131 @@
                         }
                     ]
                 }
+            },
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+                {
+                    "required": [
+                        "mqtt_publish"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "mqtt_subscribe"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "mqtt_unsubscribe"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "time"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "repeat"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "period"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "api_call"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "api_listen"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "file_read"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "file_write"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "watch"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "file_changed"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "execute"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "print"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "forward_data"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "forward"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "scan_code_read"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "comparison"
+                    ],
+                    "type": "object"
+                },
+                {
+                    "required": [
+                        "rules"
+                    ],
+                    "type": "object"
+                }
+            ],
+            "not": {
+                "required": [
+                    "next_event",
+                    "next_event_template"
+                ],
+                "type": "object"
             }
         }
     },
@@ -576,7 +746,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "ne": {
                     "type": "object",
@@ -591,7 +762,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "lt": {
                     "type": "object",
@@ -606,7 +778,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "gt": {
                     "type": "object",
@@ -621,7 +794,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "lte": {
                     "type": "object",
@@ -636,7 +810,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "gte": {
                     "type": "object",
@@ -651,7 +826,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "missing": {
                     "type": "object",
@@ -666,7 +842,8 @@
                             "type": "object"
                         }
                     },
-                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with"
+                    "description": "scope with nested keys, keys can be paths and the leaf is the value to compare with",
+                    "additionalProperties": false
                 },
                 "all": {
                     "type": "array",
@@ -680,7 +857,10 @@
                         "$ref": "#/$defs/condition"
                     }
                 }
-            }
+            },
+            "additionalProperties": false,
+            "minProperties": 1,
+            "maxProperties": 1
         }
     }
 }
