@@ -138,6 +138,15 @@ pub fn timed_executor(
             if let Err(e) = database.insert(&timer_key(&event_id), &time_event) {
                 warn!("Unable to persist time event id={event_id}: {e:#}");
             }
+            if let Some(previous) = events_to_execute.get(&event_id)
+                && drops_data(previous, &time_event)
+            {
+                warn!(
+                    "Replaced pending repeat event={} which had other data, \
+                    give it an event_id such as \"{}_{{{{ data.room }}}}\" to keep both",
+                    time_event.name, time_event.name
+                );
+            }
             if let Some(e) = events_to_execute.insert(event_id, time_event) {
                 debug!("Previous event {} with the same id removed", e.name);
             }
@@ -213,6 +222,13 @@ pub fn timed_executor(
             sleep(Duration::from_millis(100));
         }
     }
+}
+
+/// A repeat without an `event_id` is pending once per name, a push with other
+/// data silently stops the schedule which was there
+fn drops_data(previous: &ReferencingEvent, new: &ReferencingEvent) -> bool {
+    matches!(&new.event_type, EventType::Repeat(t) if t.event_id.is_none())
+        && previous.data != new.data
 }
 
 #[cfg(test)]
@@ -460,6 +476,34 @@ mod tests {
     }
 
     #[test]
+    fn test_only_a_repeat_without_id_losing_data_is_reported() {
+        let timer = |repeat: bool, event_id: Option<&str>, data: Value| {
+            let mut event =
+                create_time_event(now(), "test1", event_id.map(str::to_string), None, data);
+            if repeat && let EventType::Time(t) = event.event_type.clone() {
+                event.event_type = EventType::Repeat(t);
+            }
+            event
+        };
+        let a = || json!({"room": "a"});
+        let b = || json!({"room": "b"});
+
+        assert!(drops_data(&timer(true, None, a()), &timer(true, None, b())));
+        assert!(!drops_data(
+            &timer(true, None, a()),
+            &timer(true, None, a())
+        ));
+        assert!(!drops_data(
+            &timer(true, Some("x"), a()),
+            &timer(true, Some("x"), b())
+        ));
+        assert!(!drops_data(
+            &timer(false, None, a()),
+            &timer(false, None, b())
+        ));
+    }
+
+    #[test]
     fn test_executor_drops_due_push_of_event_that_just_fired() {
         // an event chaining back into itself must not fire again in its window
         let target = create_time_event(now(), "test2", None, None, json!({}));
@@ -471,7 +515,10 @@ mod tests {
             json!({}),
         );
         let mut again = first.clone();
-        again.overwrite_event_id("test1_2".to_string());
+        again.event_type = EventType::Time(TimeEvent {
+            event_id: Some("test1_2".to_string()),
+            ..again.time_event().expect("time event").clone()
+        });
         let (timer_tx, queue_rx) = spawn_executor(&[first.clone(), target], Store::in_memory());
 
         timer_tx.send(first).unwrap();
@@ -495,7 +542,6 @@ mod tests {
             json!({}),
         );
         let mut later = first.clone();
-        later.overwrite_event_id("test1_2".to_string());
         later.event_type = EventType::Time(TimeEvent {
             execute_time: ExecuteTime::Time((
                 (now() + chrono::Duration::seconds(5)).time(),

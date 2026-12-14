@@ -26,10 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - setup mode: `hvents --setup events.yaml` serves a browser editor that shows events and the links between them, checks and saves them. No events run in this mode. `--listen` (default `127.0.0.1:8992`) and `--page` (default `index.html`) change where it listens and which page it serves
 - cargo feature `setup`, enabled by default
 - warning log when the time executor stalls for more than 500ms
+- `event_id` of `time` and `repeat` events can be a template, e.g. `manual_change_{{ data.room }}`, to keep one pending event for each value
+- warning log when a `repeat` event without `event_id` replaces a pending schedule which had other data
 
 ### Changed
 
 - **BREAKING:** time events without `event_id` are now stacked instead of overwriting each other, so the same event can be pending many times, each with its own data and metadata; only an explicit `event_id` overwrites a pending event. Repeat events are unchanged and keep one pending instance per name. Configs that rely on a new push restarting a delay (for example "motion -> turn off in 5 minutes") must set `event_id` on that time event to keep the old behaviour
+- **BREAKING:** `forward_data` no longer adds the item position to the `event_id` of the events it starts, so an explicit `event_id` applies to them; `repeat` events which receive the items need a templated `event_id` to keep one schedule per item
 - a list of days in a `period` `from`/`to` (e.g. `from: mon-fri 6:30`) is rejected instead of silently resolving to one fixed date, use the opening hours format
 - the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
 - `index.html` is the setup mode editor, it replaces the page that generated configuration from forms

@@ -16,6 +16,8 @@ use serde_json::Value;
 use crate::events::api_listen::ApiListenAction;
 #[cfg(feature = "notify")]
 use crate::events::file_watch::WatchAction;
+#[cfg(feature = "handlebars")]
+use crate::events::time::TimeEvent;
 #[cfg(feature = "reqwest")]
 use crate::pools::api::ClientPool;
 #[cfg(feature = "tiny_http")]
@@ -56,6 +58,43 @@ macro_rules! outgoing_args {
     };
 }
 
+#[cfg(feature = "handlebars")]
+fn remove_nulls(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|_, v| !v.is_null());
+            fields.values_mut().for_each(remove_nulls);
+        }
+        Value::Array(items) => items.iter_mut().for_each(remove_nulls),
+        _ => (),
+    }
+}
+
+/// Fills in a templated `event_id`. The result is kept on the event, a repeat
+/// or a restored timer is not rendered again as it may hold text from a message
+#[cfg(feature = "handlebars")]
+fn render_timer_id(
+    filled: Option<&str>,
+    time: &TimeEvent,
+    strict: &handlebars::Handlebars,
+    data: &TemplateData,
+) -> Result<Option<String>, String> {
+    if let Some(id) = filled {
+        return Ok(Some(id.to_string()));
+    }
+    let Some(template) = time.event_id.as_deref().filter(|id| id.contains("{{")) else {
+        return Ok(None);
+    };
+    // strict mode lets a null through as empty, without it the value is missing
+    let mut values = serde_json::to_value(data).map_err(|e| e.to_string())?;
+    remove_nulls(&mut values);
+    match strict.render_template(template, &values) {
+        Ok(id) if !id.trim().is_empty() => Ok(Some(id.trim().to_string())),
+        Ok(_) => Err(format!("event_id {template} is empty")),
+        Err(e) => Err(format!("unable to fill in event_id {template}: {e}")),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn event_executor(
     events: &Events,
@@ -71,25 +110,26 @@ pub fn event_executor(
 ) -> Result<(), anyhow::Error> {
     let mut state: QueueState = database.get(STATE_KEY).unwrap_or_default();
     info!("Initial state {state:?}");
-    let send_next_event = |data: Data,
-                           metadata: Metadata,
-                           args: Value,
-                           next_event_names: Vec<String>,
-                           event_id_suffix: Option<String>| {
-        for ref_event in next_event_names {
-            let Some(mut event_to_execute) = events.get_event_by_name(&ref_event) else {
-                continue;
-            };
-            event_to_execute.merge(data.clone());
-            event_to_execute.metadata.merge(metadata.clone());
-            event_to_execute.incoming_args = args.clone();
-            if let Some(event_id) = &event_id_suffix {
-                event_to_execute.overwrite_event_id(format!("{ref_event}_{event_id}"));
-            }
-            debug!("Queue next event={}", event_to_execute.event_id());
-            queue_tx.send(event_to_execute).expect("event queue");
-        }
+    // a timer id with a missing value would be shared by unrelated timers
+    #[cfg(feature = "handlebars")]
+    let strict_handlebars = {
+        let mut strict = handlebars.clone();
+        strict.set_strict_mode(true);
+        strict
     };
+    let send_next_event =
+        |data: Data, metadata: Metadata, args: Value, next_event_names: Vec<String>| {
+            for ref_event in next_event_names {
+                let Some(mut event_to_execute) = events.get_event_by_name(&ref_event) else {
+                    continue;
+                };
+                event_to_execute.merge(data.clone());
+                event_to_execute.metadata.merge(metadata.clone());
+                event_to_execute.incoming_args = args.clone();
+                debug!("Queue next event={}", event_to_execute.event_id());
+                queue_tx.send(event_to_execute).expect("event queue");
+            }
+        };
     scope(|thread_scope| {
         #[allow(unused_labels)]
         'main: for mut received in queue_rx {
@@ -354,7 +394,6 @@ pub fn event_executor(
                                                 received.metadata,
                                                 args,
                                                 next_event_names,
-                                                None,
                                             ),
                                             Err(e) => warn!(
                                                 "Unable to resolve args for event={} {e}",
@@ -417,6 +456,19 @@ pub fn event_executor(
                     }
                 }
                 EventType::Time(mut e) => {
+                    #[cfg(feature = "handlebars")]
+                    match render_timer_id(
+                        received.timer_id.as_deref(),
+                        &e,
+                        &strict_handlebars,
+                        &template_data,
+                    ) {
+                        Ok(timer_id) => received.timer_id = timer_id,
+                        Err(error) => {
+                            error!("Not scheduling event={} {error}", received.name);
+                            continue;
+                        }
+                    }
                     e.ensure_event_id(&received.name);
                     received.event_type = EventType::Time(e.reset());
                     timer_tx.send(received).expect("timer queue");
@@ -425,6 +477,19 @@ pub fn event_executor(
                 EventType::Repeat(e) => {
                     // a repeat keeps one pending instance per name (or explicit
                     // event_id), stacking recurring schedules would multiply them
+                    #[cfg(feature = "handlebars")]
+                    match render_timer_id(
+                        received.timer_id.as_deref(),
+                        &e,
+                        &strict_handlebars,
+                        &template_data,
+                    ) {
+                        Ok(timer_id) => received.timer_id = timer_id,
+                        Err(error) => {
+                            error!("Not scheduling event={} {error}", received.name);
+                            continue;
+                        }
+                    }
                     received.event_type = EventType::Repeat(e.reset());
                     timer_tx.send(received).expect("timer queue");
                     continue;
@@ -527,7 +592,6 @@ pub fn event_executor(
                                         received.metadata,
                                         args,
                                         next_event_names,
-                                        None,
                                     ),
                                     Err(e) => warn!(
                                         "Unable to resolve args for event={} {e}",
@@ -567,13 +631,7 @@ pub fn event_executor(
                                 continue;
                             }
                         };
-                        send_next_event(
-                            data,
-                            Metadata::default(),
-                            args,
-                            next_event_names.clone(),
-                            format!("{i}").into(),
-                        );
+                        send_next_event(data, Metadata::default(), args, next_event_names.clone());
                     }
                     continue;
                 }
@@ -625,13 +683,7 @@ pub fn event_executor(
             if let (Some(Value::Object(rule_args)), Value::Object(args)) = (rule_args, &mut args) {
                 args.extend(rule_args);
             }
-            send_next_event(
-                received.data,
-                received.metadata,
-                args,
-                next_event_names,
-                None,
-            );
+            send_next_event(received.data, received.metadata, args, next_event_names);
         }
     });
 
@@ -699,6 +751,18 @@ mod tests {
             .expect("start event")
             .clone();
         first.data = Data::Json(data);
+        let result = run_event(events, first, store);
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn run_event(
+        events: Vec<ReferencingEvent>,
+        first: ReferencingEvent,
+        store: crate::database::Store,
+    ) -> (Vec<ReferencingEvent>, QueueState) {
+        use crate::database::KeyValueStore;
+
         let (timer_tx, timer_rx) = channel();
         let (queue_tx, queue_rx) = channel();
         queue_tx.send(first).unwrap();
@@ -725,7 +789,6 @@ mod tests {
             reached.push(event);
         }
         let state = store.get(STATE_KEY).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
         (reached, state)
     }
 
@@ -1268,6 +1331,82 @@ a: {time: now}
             &[("r.temperature", "31")],
         );
         assert_eq!(reached.len(), 1);
+    }
+
+    const ROOMS: &str = r#"
+rooms:
+  forward_data: [{room: a}, {room: b}]
+  next_event: timer
+timer:
+  time: {execute_time: in 1 hour, event_id: "change_{{ data.room }}"}
+again:
+  repeat: {execute_time: in 1 hour, event_id: "again_{{ args.room }}_{{ state.floor }}"}
+plain:
+  forward_data: [{room: a}, {room: b}]
+  next_event: stacked
+stacked:
+  time: in 1 hour
+"#;
+
+    fn ids(events: &[ReferencingEvent]) -> Vec<&str> {
+        events.iter().map(|e| e.event_id()).collect()
+    }
+
+    #[test]
+    fn test_event_id_template_keeps_one_timer_per_value() {
+        let (reached, _) = run_chain(ROOMS, "rooms", json!({}), &[]);
+        assert_eq!(ids(&reached), ["change_a", "change_b"]);
+
+        let events = events_from_yaml(ROOMS);
+        let mut first = events.iter().find(|e| e.name == "again").unwrap().clone();
+        first.incoming_args = json!({"room": "a"});
+        let state = [("floor".to_string(), "1".to_string())];
+        let dir = std::env::temp_dir().join(format!("hvents_test_ids_{}", std::process::id()));
+        let mut store = crate::database::init(dir.to_str());
+        crate::database::KeyValueStore::insert(&mut store, STATE_KEY, &QueueState::from(state))
+            .unwrap();
+        let (reached, _) = run_event(events, first, store);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(ids(&reached), ["again_a_1"]);
+    }
+
+    #[test]
+    fn test_forward_data_does_not_number_events() {
+        let (reached, _) = run_chain(ROOMS, "plain", json!({}), &[]);
+        let ids = ids(&reached);
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(
+            ids.iter().all(|id| id.len() > "stacked_1000".len()),
+            "{ids:?}"
+        );
+    }
+
+    #[test]
+    fn test_event_id_with_a_missing_value_is_not_scheduled() {
+        for data in [json!({}), json!({"room": null}), json!("text")] {
+            let (reached, _) = run_chain(ROOMS, "timer", data.clone(), &[]);
+            assert!(reached.is_empty(), "{data} {:?}", ids(&reached));
+        }
+        let yaml = "t:\n  time: {execute_time: in 1 hour, event_id: '{{ data.room }}'}\n";
+        let (reached, _) = run_chain(yaml, "t", json!({"room": " "}), &[]);
+        assert!(reached.is_empty(), "{:?}", ids(&reached));
+    }
+
+    #[test]
+    fn test_event_id_is_rendered_once() {
+        let data = json!({"room": "{{ state.secret }}"});
+        let (reached, _) = run_chain(ROOMS, "timer", data, &[("secret", "hunter2")]);
+        assert_eq!(ids(&reached), ["change_{{ state.secret }}"]);
+
+        // saved and restored, then scheduled again as a repeat would be
+        let saved = serde_json::to_string(&reached[0]).unwrap();
+        let restored: ReferencingEvent = serde_json::from_str(&saved).unwrap();
+        let dir = std::env::temp_dir().join(format!("hvents_test_once_{}", std::process::id()));
+        let store = crate::database::init(dir.to_str());
+        let (again, _) = run_event(events_from_yaml(ROOMS), restored, store);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(ids(&again), ["change_{{ state.secret }}"]);
     }
 
     #[test]

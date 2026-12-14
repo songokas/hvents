@@ -192,6 +192,9 @@ pub struct ReferencingEvent {
     /// Hands the incoming args on unchanged (generated forwarding events)
     #[serde(skip)]
     pub pass_args: bool,
+    /// The filled in `event_id` of a scheduled timer, set once by the queue
+    #[serde(rename = "_timer_id", default, skip_serializing_if = "Option::is_none")]
+    pub timer_id: Option<String>,
 }
 
 // #[cfg(test)]
@@ -208,6 +211,7 @@ impl Default for ReferencingEvent {
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: Default::default(),
+            timer_id: None,
         }
     }
 }
@@ -328,7 +332,10 @@ impl ReferencingEvent {
 
     pub fn event_id(&self) -> &str {
         if let EventType::Time(t) | EventType::Repeat(t) = &self.event_type {
-            t.event_id.as_deref().unwrap_or(&self.name)
+            self.timer_id
+                .as_deref()
+                .or(t.event_id.as_deref())
+                .unwrap_or(&self.name)
         } else {
             &self.name
         }
@@ -339,12 +346,6 @@ impl ReferencingEvent {
             Some(t)
         } else {
             None
-        }
-    }
-
-    pub fn overwrite_event_id(&mut self, event_id: String) {
-        if let EventType::Time(t) | EventType::Repeat(t) = &mut self.event_type {
-            t.event_id = event_id.into();
         }
     }
 
@@ -360,6 +361,7 @@ impl ReferencingEvent {
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: true,
+            timer_id: None,
         }
     }
 

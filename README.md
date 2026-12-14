@@ -359,6 +359,19 @@ lights_off:
     event_id: lights_off
 ```
 
+`event_id` can be a template, to keep one pending event for each value instead of one for all. It has access to the same values as other templates, `data`, `args`, `metadata` and `state`:
+
+```yaml
+manual_change:
+  time:
+    execute_time: in 1 hour
+    event_id: "manual_change_{{ data.room }}"
+```
+
+It is filled in once, when the event is scheduled. If a value it names is missing, an error is logged and the event is not scheduled.
+
+A `repeat` event without `event_id` which receives different data replaces its pending schedule and logs a warning. This also applies to the items of `forward_data`, give an event which receives them a templated `event_id`.
+
 Events removed from the configuration are dropped on restart. All pending events are restored after a restart when `restore` is configured.
 
 All times are in local timezone.
