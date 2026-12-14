@@ -97,3 +97,15 @@ test("adding an existing name is refused", () => {
 test("events written on one line can not be cut apart", () => {
   assert.throws(() => listEvents("events: {a: {forward: }, b: {forward: }}\n", "events"), /one line/);
 });
+
+test("a comment further left does not cut an event in two", () => {
+  const file = "z:\n  forward:\na:\n  print: stdout\n# disabled\n#  next_event: b\n  data: x\nb:\n  forward:\n";
+  assert.match(getEvent(file, null, "a"), /data: x/);
+  assert.equal(removeEvent(file, null, "a"), "z:\n  forward:\nb:\n  forward:\n");
+
+  for (const comment of ["# off", "  # off"]) {
+    const main = `events:\n  a:\n    print: stdout\n${comment}\n    data: x\n  b:\n    forward:\n`;
+    assert.match(getEvent(main, "events", "a"), /data: x/);
+    assert.equal(removeEvent(main, "events", "a"), "events:\n  b:\n    forward:\n");
+  }
+});

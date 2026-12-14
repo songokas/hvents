@@ -545,6 +545,35 @@ mod tests {
     }
 
     #[test]
+    fn a_main_section_with_a_syntax_error_can_be_fixed() {
+        let setup = Setup::new();
+        let broken = setup
+            .read("main.yaml")
+            .replace("m: {forward: }", "m:\n    forward:\n   bad: x");
+        fs::write(&setup.ctx.config, broken).unwrap();
+
+        let body = setup.edit(0, "events:\n  m: {forward: }\n");
+        let (status, answer) = setup.request("POST", "/api/save", body);
+
+        assert_eq!(status, 200, "{answer}");
+        assert!(setup.read("main.yaml").contains("pass: hunter2"));
+    }
+
+    #[test]
+    fn an_alias_to_a_setting_quotes_nothing() {
+        let setup = Setup::new();
+        let main = setup
+            .read("main.yaml")
+            .replace("pass: hunter2", "pass: &p hunter2");
+        fs::write(&setup.ctx.config, main).unwrap();
+
+        let body = setup.edit(0, "events:\n  m: {forward_data: *p}\n");
+        let (_, answer) = setup.request("POST", "/api/check", body);
+
+        assert!(!answer.to_string().contains("hunter2"), "{answer}");
+    }
+
+    #[test]
     fn a_broken_main_event_can_be_fixed() {
         let setup = Setup::new();
         let broken = setup

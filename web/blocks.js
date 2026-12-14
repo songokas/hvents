@@ -56,10 +56,11 @@ function blocks(text, root) {
     const indent = indentOf(lines[first]);
     let end = first + 1;
     for (let i = first + 1; i < lines.length; i++) {
-      if (isBlank(lines[i])) {
+      const deeper = indentOf(lines[i]) > indent;
+      // a comment may be further left than the event it is in
+      if (isBlank(lines[i]) || (!deeper && isComment(lines[i]))) {
         continue;
       }
-      const deeper = indentOf(lines[i]) > indent;
       const closing = indentOf(lines[i]) === indent && /^\s*[}\]]/.test(lines[i]);
       if (!deeper && !closing) {
         break;

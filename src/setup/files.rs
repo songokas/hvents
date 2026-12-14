@@ -144,7 +144,11 @@ pub fn replace_section(text: &str, key: &str, new: &str) -> anyhow::Result<Strin
         None => format!("{text}{}{new}", with_line_endings(text, "\n")),
     };
 
-    let mut before = top_level(text)?;
+    // a section that does not parse is being fixed, the rest still has to
+    let mut before = top_level(text).or_else(|e| match section(text, key) {
+        Some(range) => top_level(&format!("{}{}", &text[..range.start], &text[range.end..])),
+        None => Err(e),
+    })?;
     let mut after = top_level(&result).context("the file would not be valid yaml")?;
     before.remove(key);
     after.remove(key);
@@ -235,13 +239,29 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+/// A new file belongs to whoever runs setup mode, the service still has to
+/// read it. Only root can give a file away, others keep what they may
+fn keep_owner(path: &Path, original: &fs::Metadata) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        if chown(path, Some(original.uid()), Some(original.gid())).is_err() {
+            let _ = chown(path, None, Some(original.gid()));
+        }
+    }
+}
+
 /// Replaces the content in one step and keeps the previous one in `<file>.bak`
 pub fn write(path: &Path, content: &str) -> anyhow::Result<()> {
     let context = || format!("Unable to write {}", path.to_string_lossy());
     // a symlink stays one, its target gets the new content
     let path = fs::canonicalize(path).with_context(context)?;
-    let permissions = fs::metadata(&path).with_context(context)?.permissions();
-    fs::copy(&path, with_suffix(&path, ".bak")).with_context(context)?;
+    let metadata = fs::metadata(&path).with_context(context)?;
+    let permissions = metadata.permissions();
+    let backup = with_suffix(&path, ".bak");
+    fs::copy(&path, &backup).with_context(context)?;
+    keep_owner(&backup, &metadata);
 
     let temporary = with_suffix(&path, ".tmp");
     let _ = fs::remove_file(&temporary);
@@ -251,6 +271,7 @@ pub fn write(path: &Path, content: &str) -> anyhow::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&temporary).with_context(context)?;
     file.write_all(content.as_bytes()).with_context(context)?;
+    keep_owner(&temporary, &metadata);
     file.set_permissions(permissions).with_context(context)?;
     file.sync_all().with_context(context)?;
     fs::rename(&temporary, &path).with_context(context)
@@ -381,6 +402,37 @@ mod tests {
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o640
         );
+    }
+
+    // run as root the owner would be lost the same way, the group shows it without root
+    #[cfg(unix)]
+    #[test]
+    fn write_keeps_the_owner_and_group() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.yaml");
+        fs::write(&path, "old").unwrap();
+        let own = fs::metadata(&path).unwrap().gid();
+        // any other group this user is in, without one there is nothing to see
+        let other = std::process::Command::new("id")
+            .arg("-G")
+            .output()
+            .ok()
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .filter_map(|g| g.parse::<u32>().ok())
+                    .find(|g| *g != own)
+            });
+        let Some(other) = other else { return };
+        chown(&path, None, Some(other)).unwrap();
+
+        write(&path, "new").unwrap();
+
+        assert_eq!(fs::metadata(&path).unwrap().gid(), other);
+        let backup = dir.path().join("a.yaml.bak");
+        assert_eq!(fs::metadata(backup).unwrap().gid(), other);
     }
 
     #[test]

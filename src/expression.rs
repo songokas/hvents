@@ -303,9 +303,17 @@ impl Parser {
     }
 }
 
+/// Parsing, evaluating and dropping an expression recurse as deep as it is
+/// nested, a limit keeps any text from overflowing the stack
+const MAX_TOKENS: usize = 1000;
+
 pub fn parse(source: &str) -> Result<Expr, ParseError> {
+    let tokens = tokenize(source)?;
+    if let Some((_, column)) = tokens.get(MAX_TOKENS) {
+        return error(*column, "the expression is too long");
+    }
     let mut parser = Parser {
-        tokens: tokenize(source)?,
+        tokens,
         position: 0,
     };
     let expr = parser.or()?;

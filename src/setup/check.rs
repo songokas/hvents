@@ -218,6 +218,14 @@ mod tests {
     #[test]
     fn broken_input_never_panics() {
         let deep = format!("a: {}", "[".repeat(10_000));
+        let rule = |when: String| format!("a: {{rules: [{{when: '{when}', next_event: a}}]}}");
+        let parentheses = rule(format!(
+            "{}1{} == 1",
+            "(".repeat(50_000),
+            ")".repeat(50_000)
+        ));
+        let nots = rule(format!("{}true", "not ".repeat(100_000)));
+        let terms = rule(format!("true{}", " or true".repeat(100_000)));
         for events in [
             "a: {time: ''}",
             "a: {time: in 99999999999999 years}",
@@ -229,6 +237,9 @@ mod tests {
             "- not a mapping",
             "a: *missing",
             deep.as_str(),
+            parentheses.as_str(),
+            nots.as_str(),
+            terms.as_str(),
         ] {
             let problems = check_events(events);
             assert!(!errors(&problems).is_empty(), "{:.60}", events);
