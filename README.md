@@ -478,13 +478,14 @@ one whose `when` is true sends the chain to its `next_event` (a name or a list).
 
 ```yaml
 decide_power:
-  scope: { state: data.room }     # bare names are the state keys of the room
   rules:
-    - when: temperature > 21.5 and internal_state == "on"
-      next_event: turn_off
-    - when: temperature < 20.5 and internal_state != "on"
-      next_event: turn_on
-      args: { reason: "cold" }    # optional, merged over the args of the event
+    scope: { state: data.room }     # bare names are the state keys of the room
+    cases:
+      - when: temperature > 21.5 and internal_state == "on"
+        next_event: turn_off
+      - when: temperature < 20.5 and internal_state != "on"
+        next_event: turn_on
+        args: { reason: "cold" }    # optional, merged over the args of the event
 ```
 
 `when` is a small expression
@@ -496,7 +497,7 @@ decide_power:
 - `and` and `or` stop as soon as the answer is known
 - a name is a [path](#paths-and-args) (`data.room`, `state.sitting_room.temperature`) or, with a `scope`, a key read from it:
   `scope: { state: data.room }` reads `temperature` as the state key `<room>.temperature`, `scope: { data: payload }` reads from the
-  data under `payload`. Without a `scope` every name has to be a path
+  data under `payload`. Without a `scope` every name has to be a path, and `rules` can be a plain list of cases
 - `when` has to be true or false, anything else is logged and the rule does not match
 
 Expressions are checked when the events are loaded, an error shows the event, the rule and the column. A name that is not set is

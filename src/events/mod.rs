@@ -147,9 +147,6 @@ pub struct ReferencingEvent {
     pub data: Data,
     #[serde(default)]
     pub merge_data: MergePolicy,
-    /// Where bare names of expressions (`rules`) are read from
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
-    pub scope: rules::RulesScope,
     /// Values handed to the next event only, paths are resolved when this event runs
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub args: IndexMap<String, Value>,
@@ -172,7 +169,6 @@ impl Default for ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
-            scope: Default::default(),
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: Default::default(),
@@ -323,7 +319,6 @@ impl ReferencingEvent {
             state: Default::default(),
             data: Default::default(),
             merge_data: Default::default(),
-            scope: Default::default(),
             args: Default::default(),
             incoming_args: Default::default(),
             pass_args: true,
@@ -487,8 +482,8 @@ impl Events {
     pub fn merge_with_prefix(mut self, events: EventMap, prefix: &str) -> Self {
         self.0.extend(events.into_iter().map(|(name, mut event)| {
             event.name = format!("{prefix}_{name}");
-            if let EventType::Rules(rules::RulesEvent(rules)) = &mut event.event_type {
-                for name in rules.iter_mut().flat_map(|r| r.next_event.iter_mut()) {
+            if let EventType::Rules(rules) = &mut event.event_type {
+                for name in rules.cases.iter_mut().flat_map(|r| r.next_event.iter_mut()) {
                     *name = format!("{prefix}_{name}");
                 }
             }
@@ -895,8 +890,8 @@ mod tests {
         let EventType::Rules(rules) = event.event_type else {
             panic!("expected a rules event");
         };
-        assert_eq!(rules.0[0].next_event, ["p_b", "p_c"]);
-        assert_eq!(rules.0[1].next_event, ["p_d"]);
+        assert_eq!(rules.cases[0].next_event, ["p_b", "p_c"]);
+        assert_eq!(rules.cases[1].next_event, ["p_d"]);
     }
 
     #[test]

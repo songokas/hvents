@@ -1,8 +1,11 @@
-use std::{cell::RefCell, sync::OnceLock};
+use std::{cell::RefCell, fmt, sync::OnceLock};
 
 use indexmap::IndexMap;
 use log::{debug, warn};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
+};
 use serde_json::Value;
 
 use crate::{
@@ -13,11 +16,16 @@ use crate::{
 
 use super::EventName;
 
-/// Ordered rules, the first one that is true decides where the chain goes.
-/// Bare names are read from the `scope` of the event, e.g. `state: data.room`
-/// reads the state keys under the room of the data.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RulesEvent(pub Vec<Rule>);
+/// Ordered cases, the first one that is true decides where the chain goes.
+/// Written as a plain list of cases or with a `scope` next to `cases`.
+#[derive(Debug, Clone, Serialize)]
+pub struct RulesEvent {
+    /// Where bare names are read from, e.g. `state: data.room` reads the state
+    /// keys under the room of the data
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub scope: RulesScope,
+    pub cases: Vec<Rule>,
+}
 
 /// Where bare names are read from, see `RulesEvent`
 pub type RulesScope = IndexMap<Scope, String>;
@@ -47,6 +55,47 @@ fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<EventNa
     })
 }
 
+impl<'de> Deserialize<'de> for RulesEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Scoped {
+            #[serde(default)]
+            scope: RulesScope,
+            cases: Vec<Rule>,
+        }
+
+        struct RulesVisitor;
+
+        impl<'de> Visitor<'de> for RulesVisitor {
+            type Value = RulesEvent;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "a list of cases or a mapping with scope and cases")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut cases = Vec::new();
+                while let Some(case) = seq.next_element()? {
+                    cases.push(case);
+                }
+                Ok(RulesEvent {
+                    scope: Default::default(),
+                    cases,
+                })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let Scoped { scope, cases } =
+                    de::Deserialize::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(RulesEvent { scope, cases })
+            }
+        }
+
+        deserializer.deserialize_any(RulesVisitor)
+    }
+}
+
 impl Rule {
     fn expression(&self) -> &Result<Expr, String> {
         self.compiled
@@ -69,11 +118,11 @@ fn is_root(name: &str) -> bool {
 
 impl RulesEvent {
     /// Checks everything that can be known when the events are loaded
-    pub fn validate(&self, scope: &RulesScope, event_name: &str) -> Result<(), String> {
-        if self.0.is_empty() {
+    pub fn validate(&self, event_name: &str) -> Result<(), String> {
+        if self.cases.is_empty() {
             return Err(format!("rules event {event_name} has no rules"));
         }
-        for (index, rule) in self.0.iter().enumerate() {
+        for (index, rule) in self.cases.iter().enumerate() {
             let number = index + 1;
             let expression = rule
                 .expression()
@@ -92,11 +141,11 @@ impl RulesEvent {
                     ));
                 }
             }
-            if scope.is_empty()
+            if self.scope.is_empty()
                 && let Some(name) = expression.names().into_iter().find(|n| !is_root(n))
             {
                 return Err(format!(
-                    "rules event {event_name} rule {number}: {name} is not a path (data, args, state, segments, metadata) and there is no scope to read it from"
+                    "rules event {event_name} rule {number}: {name} is not a path (data, args, state, segments, metadata) and there is no scope to read it from, scope is written inside rules next to cases"
                 ));
             }
         }
@@ -104,13 +153,9 @@ impl RulesEvent {
     }
 
     /// The first rule whose condition is true
-    pub fn decide(
-        &self,
-        scope: &RulesScope,
-        event_name: &str,
-        ctx: &ResolveContext,
-    ) -> Option<&Rule> {
-        let prefixes: Vec<(Scope, String)> = scope
+    pub fn decide(&self, event_name: &str, ctx: &ResolveContext) -> Option<&Rule> {
+        let prefixes: Vec<(Scope, String)> = self
+            .scope
             .iter()
             .filter_map(|(scope, prefix)| {
                 if !is_path(prefix) {
@@ -127,7 +172,7 @@ impl RulesEvent {
             })
             .collect();
 
-        for (index, rule) in self.0.iter().enumerate() {
+        for (index, rule) in self.cases.iter().enumerate() {
             let number = index + 1;
             let expression = match rule.expression() {
                 Ok(expression) => expression,
@@ -173,11 +218,8 @@ mod tests {
 
     use super::*;
 
-    /// The event as written in the configuration: `scope` next to `rules`
     #[derive(Deserialize)]
     struct Doc {
-        #[serde(default)]
-        scope: RulesScope,
         rules: RulesEvent,
     }
 
@@ -194,7 +236,6 @@ mod tests {
         event
             .rules
             .decide(
-                &event.scope,
                 "test",
                 &ResolveContext {
                     data: &data,
@@ -208,45 +249,52 @@ mod tests {
     }
 
     const THERMOSTAT: &str = r#"
-scope: { state: data.room }
 rules:
-  - when: temperature > 21.5 and internal_state == "on"
-    next_event: turn_off
-  - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
-    next_event: turn_off_again
-  - when: temperature < 20.5
-    next_event: [can_turn_on, log_cold]
-    args: { reason: cold, room: data.room }
+  scope: { state: data.room }
+  cases:
+    - when: temperature > 21.5 and internal_state == "on"
+      next_event: turn_off
+    - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
+      next_event: turn_off_again
+    - when: temperature < 20.5
+      next_event: [can_turn_on, log_cold]
+      args: { reason: cold, room: data.room }
 "#;
 
     #[test]
     fn test_deserialize() {
         let event = rules(THERMOSTAT);
-        assert_eq!(event.rules.0.len(), 3);
-        assert_eq!(event.scope[&Scope::State], "data.room");
-        assert_eq!(event.rules.0[0].next_event, ["turn_off"]);
-        assert_eq!(event.rules.0[2].next_event, ["can_turn_on", "log_cold"]);
-        assert_eq!(event.rules.0[2].args["reason"], json!("cold"));
-        assert!(serde_yaml::from_str::<Doc>("scope: {nope: x}\nrules: []").is_err());
+        assert_eq!(event.rules.cases.len(), 3);
+        assert_eq!(event.rules.scope[&Scope::State], "data.room");
+        assert_eq!(event.rules.cases[0].next_event, ["turn_off"]);
+        assert_eq!(event.rules.cases[2].next_event, ["can_turn_on", "log_cold"]);
+        assert_eq!(event.rules.cases[2].args["reason"], json!("cold"));
+        for invalid in [
+            "rules: {scope: {nope: x}, cases: []}",
+            "rules: {scope: {state: x}}",
+            "rules: {scope: {state: x}, case: []}",
+        ] {
+            assert!(serde_yaml::from_str::<Doc>(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
     fn test_validate_ok() {
         let doc = rules(THERMOSTAT);
-        doc.rules.validate(&doc.scope, "decide").unwrap();
+        doc.rules.validate("decide").unwrap();
         // paths need no scope
         let doc = rules("rules: [{when: 'state.r.t > 1', next_event: a}]");
-        doc.rules.validate(&doc.scope, "decide").unwrap();
+        doc.rules.validate("decide").unwrap();
     }
 
     #[test]
     fn test_validate_errors() {
         let error = |yaml: &str| {
             let doc = rules(yaml);
-            doc.rules.validate(&doc.scope, "decide").unwrap_err()
+            doc.rules.validate("decide").unwrap_err()
         };
 
-        let e = error("scope: {state: x}\nrules: [{when: 'a <', next_event: b}]");
+        let e = error("rules: {scope: {state: x}, cases: [{when: 'a <', next_event: b}]}");
         assert!(
             e.contains("decide") && e.contains("rule 1") && e.contains("column 4"),
             "{e}"
@@ -255,7 +303,7 @@ rules:
         let e = error("rules: []");
         assert!(e.contains("decide") && e.contains("no rules"), "{e}");
 
-        let e = error("scope: {state: x}\nrules: [{when: 'a == 1', next_event: []}]");
+        let e = error("rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: []}]}");
         assert!(e.contains("rule 1") && e.contains("next_event"), "{e}");
 
         let e = error("rules: [{when: 'temperature < 1', next_event: b}]");
@@ -266,9 +314,9 @@ rules:
     fn test_validate_keywords_in_the_wrong_case() {
         for name in ["True", "FALSE", "Null", "AND", "Or", "Not"] {
             let doc = rules(&format!(
-                "scope: {{state: x}}\nrules: [{{when: 'power == {name}', next_event: b}}]"
+                "rules: {{scope: {{state: x}}, cases: [{{when: 'power == {name}', next_event: b}}]}}"
             ));
-            let error = doc.rules.validate(&doc.scope, "decide").unwrap_err();
+            let error = doc.rules.validate("decide").unwrap_err();
             assert!(
                 error.contains(name) && error.contains("lower case"),
                 "{error}"
@@ -276,9 +324,9 @@ rules:
         }
         // names that only contain a keyword are fine
         let doc = rules(
-            "scope: {state: x}\nrules: [{when: 'android == 1 and truth == 1', next_event: b}]",
+            "rules: {scope: {state: x}, cases: [{when: 'android == 1 and truth == 1', next_event: b}]}",
         );
-        doc.rules.validate(&doc.scope, "decide").unwrap();
+        doc.rules.validate("decide").unwrap();
     }
 
     #[test]
@@ -329,7 +377,7 @@ rules:
     #[test]
     fn test_scope_order_and_literal_prefix() {
         let event = rules(
-            "scope: {state: r, data: payload}\nrules: [{when: 'mode == \"x\"', next_event: a}, {when: 'extra == 1', next_event: b}]",
+            "rules: {scope: {state: r, data: payload}, cases: [{when: 'mode == \"x\"', next_event: a}, {when: 'extra == 1', next_event: b}]}",
         );
         // the state scope is searched before the data scope
         assert_eq!(
@@ -354,7 +402,7 @@ rules:
     #[test]
     fn test_unresolved_scope_prefix_matches_nothing() {
         let event = rules(
-            "scope: {state: data.room}\nrules: [{when: 'temperature < 20', next_event: a}, {when: 'temperature == null', next_event: b}]",
+            "rules: {scope: {state: data.room}, cases: [{when: 'temperature < 20', next_event: a}, {when: 'temperature == null', next_event: b}]}",
         );
         // no room in the data: every scoped name is null, only the null rule matches
         assert_eq!(
@@ -365,8 +413,9 @@ rules:
 
     #[test]
     fn test_typo_name_is_null() {
-        let event =
-            rules("scope: {state: data.room}\nrules: [{when: 'temprature < 20.5', next_event: a}]");
+        let event = rules(
+            "rules: {scope: {state: data.room}, cases: [{when: 'temprature < 20.5', next_event: a}]}",
+        );
         assert_eq!(
             decide(&event, json!({"room": "r"}), &[("r.temperature", "1")]),
             None
@@ -389,7 +438,7 @@ rules:
             segments: &[],
         };
         assert_eq!(
-            event.rules.0[2].resolved_args(&ctx).unwrap(),
+            event.rules.cases[2].resolved_args(&ctx).unwrap(),
             json!({"reason": "cold", "room": "r"})
         );
     }

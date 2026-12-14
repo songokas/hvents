@@ -585,7 +585,7 @@ pub fn event_executor(
                         metadata: &received.metadata,
                         segments: &[],
                     };
-                    let Some(rule) = r.decide(&received.scope, &received.name, &ctx) else {
+                    let Some(rule) = r.decide(&received.name, &ctx) else {
                         continue;
                     };
                     match rule.resolved_args(&ctx) {
@@ -1247,10 +1247,11 @@ b: {time: now}
     fn test_rules_without_a_match_stop_the_chain() {
         let yaml = r#"
 decide:
-  scope: { state: data.room }
   rules:
-    - when: temperature > 30
-      next_event: a
+    scope: { state: data.room }
+    cases:
+      - when: temperature > 30
+        next_event: a
 a: {time: now}
 "#;
         let (reached, _) = run_chain(

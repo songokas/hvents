@@ -24,18 +24,19 @@ events:
 
   # the first rule that matches decides, bare names are the state keys of the room
   decide_power:
-    scope: { state: data.room }
     rules:
-      # hot: turn off if we turned it on, or if the last command is unconfirmed
-      - when: temperature > 21.5 and internal_state == "on"
-        next_event: turn_off
-      - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
-        next_event: turn_off
-      # cold: turn on unless it is on, or send again if the last command is unconfirmed
-      - when: temperature < 20.5 and internal_state != "on"
-        next_event: can_turn_on
-      - when: temperature < 20.5 and external_state == "off" and waiting == "yes"
-        next_event: can_turn_on
+      scope: { state: data.room }
+      cases:
+        # hot: turn off if we turned it on, or if the last command is unconfirmed
+        - when: temperature > 21.5 and internal_state == "on"
+          next_event: turn_off
+        - when: temperature > 21.5 and external_state == "on" and waiting == "yes"
+          next_event: turn_off
+        # cold: turn on unless it is on, or send again if the last command is unconfirmed
+        - when: temperature < 20.5 and internal_state != "on"
+          next_event: can_turn_on
+        - when: temperature < 20.5 and external_state == "off" and waiting == "yes"
+          next_event: can_turn_on
 
   turn_off:
     forward:

@@ -302,10 +302,8 @@ fn validate_events(
                 event.name
             );
         }
-        rules
-            .validate(&event.scope, &event.name)
-            .map_err(anyhow::Error::msg)?;
-        for name in rules.0.iter().flat_map(|r| &r.next_event) {
+        rules.validate(&event.name).map_err(anyhow::Error::msg)?;
+        for name in rules.cases.iter().flat_map(|r| &r.next_event) {
             if *name == event.name {
                 bail!(
                     "Rules event {} sends to itself, a rule must not target its own event",
@@ -426,21 +424,22 @@ mod tests {
     fn test_validate_rejects_bad_rules() {
         let error = |yaml: &str| validate(yaml).unwrap_err().to_string();
 
-        let e = error("r: {rules: [{when: 'a == 1', next_event: nope}], scope: {state: x}}");
+        let e =
+            error("r: {rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: nope}]}}");
         assert!(e.contains("nope") && e.contains("r.rules"), "{e}");
 
         let e = error(
-            "r: {rules: [{when: 'a == 1', next_event: b}], scope: {state: x}, next_event: b}\nb: {forward: {}}",
+            "r: {rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: b}]}, next_event: b}\nb: {forward: {}}",
         );
         assert!(e.contains("must not have next_event"), "{e}");
 
         let e = error(
-            "r: {rules: [{when: 'a <', next_event: b}], scope: {state: x}}\nb: {forward: {}}",
+            "r: {rules: {scope: {state: x}, cases: [{when: 'a <', next_event: b}]}}\nb: {forward: {}}",
         );
         assert!(e.contains("column 4") && e.contains("rule 1"), "{e}");
 
         validate(
-            "r: {rules: [{when: 'a == 1', next_event: [b, c]}], scope: {state: x}}\nb: {forward: {}}\nc: {forward: {}}",
+            "r: {rules: {scope: {state: x}, cases: [{when: 'a == 1', next_event: [b, c]}]}}\nb: {forward: {}}\nc: {forward: {}}",
         )
         .unwrap();
     }
