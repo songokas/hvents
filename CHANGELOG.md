@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.2] - 2026-12-12
+## [0.6.0] - 2026-12-14
 
 ### Added
 
@@ -25,42 +25,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `period` accepts a list of windows, strings and `from`/`to` mappings can be mixed, the event is allowed when any of them matches
 - setup mode: `hvents --setup events.yaml` serves a browser editor that shows events and the links between them, checks and saves them. No events run in this mode. `--listen` (default `127.0.0.1:8992`) and `--page` (default `index.html`) change where it listens and which page it serves
 - cargo feature `setup`, enabled by default
-
-### Changed
-
-- a list of days in a `period` `from`/`to` (e.g. `from: mon-fri 6:30`) is rejected instead of silently resolving to one fixed date, use the opening hours format
-- the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
-- `index.html` is the setup mode editor, it replaces the page that generated configuration from forms
-- the events JSON schema rejects unknown keys, events without exactly one type and both `next_event` and `next_event_template`
-- the deb package installs `/opt/hvents/index.html`
-
-### Fixed
-
-- installing or upgrading the deb package reloads systemd units, so it no longer warns that `hvents.service` changed on disk
-- installing the deb package over an existing install no longer warns that user `hvents` already exists
-
-## [0.6.1] - 2026-12-02
-
-### Added
-
 - warning log when the time executor stalls for more than 500ms
-
-### Fixed
-
-- expired `repeat` events are scheduled again from their time definition, on restart and while running, instead of being removed and never repeating; expired one-shot `time` events are still removed
-
-## [0.6.0] - 2026-11-28
 
 ### Changed
 
 - **BREAKING:** time events without `event_id` are now stacked instead of overwriting each other, so the same event can be pending many times, each with its own data and metadata; only an explicit `event_id` overwrites a pending event. Repeat events are unchanged and keep one pending instance per name. Configs that rely on a new push restarting a delay (for example "motion -> turn off in 5 minutes") must set `event_id` on that time event to keep the old behaviour
+- a list of days in a `period` `from`/`to` (e.g. `from: mon-fri 6:30`) is rejected instead of silently resolving to one fixed date, use the opening hours format
+- the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
+- `index.html` is the setup mode editor, it replaces the page that generated configuration from forms
+- the events JSON schema rejects unknown keys, events without exactly one type and more than one of `next_event`, `next_events` and `next_event_template`
+- the deb package installs `/opt/hvents/index.html`
 - pending time events are saved under the `timers/` database key prefix; records saved by earlier versions under a bare event id are ignored and can be deleted from the `restore` directory (everything except `queue_state` and `timers%2F*`)
 - time events that are no longer defined in the configuration are dropped on restart instead of being kept
 - a time event pushed while it is already due, right after the same event fired (for example an event chaining back into itself), is ignored so it cannot fire repeatedly inside its execution period
 
 ### Fixed
 
+- installing or upgrading the deb package reloads systemd units, so it no longer warns that `hvents.service` changed on disk
+- installing the deb package over an existing install no longer warns that user `hvents` already exists
 - every pending time event is restored after a crash or restart, not only one per configured event
+- expired `repeat` events are scheduled again from their time definition, on restart and while running, instead of being removed and never repeating; expired one-shot `time` events are still removed
 
 ## [0.5.2] - 2026-11-05
 

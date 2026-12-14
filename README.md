@@ -17,22 +17,22 @@ Supports:
 amd64
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.6.2/hvents_0.6.2_amd64.deb \
-  && sudo apt install ./hvents_0.6.2_amd64.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_amd64.deb \
+  && sudo apt install ./hvents_0.6.0_amd64.deb
 ```
 
 armhf
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.6.2/hvents_0.6.2_armhf.deb \
-  && sudo apt install ./hvents_0.6.2_armhf.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_armhf.deb \
+  && sudo apt install ./hvents_0.6.0_armhf.deb
 ```
 
 arm64
 
 ```
-wget https://github.com/songokas/hvents/releases/download/v0.6.2/hvents_0.6.2_arm64.deb \
-  && sudo apt install ./hvents_0.6.2_arm64.deb
+wget https://github.com/songokas/hvents/releases/download/v0.6.0/hvents_0.6.0_arm64.deb \
+  && sudo apt install ./hvents_0.6.0_arm64.deb
 ```
 
 ## Download binary
