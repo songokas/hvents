@@ -1,0 +1,85 @@
+:root {
+  color-scheme: light dark;
+  --back: #f6f7f9;
+  --card: #ffffff;
+  --text: #1c2330;
+  --muted: #667085;
+  --line: #98a2b3;
+  --accent: #2563eb;
+  --error: #b42318;
+  --warning: #935f00;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #12151b;
+    --card: #1c212b;
+    --text: #e6e9ef;
+    --muted: #98a2b3;
+    --line: #667085;
+    --accent: #7aa7ff;
+    --error: #ff8f85;
+    --warning: #ffd27a;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--back);
+  color: var(--text);
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 { font-size: 1rem; margin: 0; }
+header p { margin: 0; color: var(--muted); flex: 1; }
+
+#problems { margin: 0; padding: 0; list-style: none; }
+#problems li, .problem { padding: 0.25rem 1rem; white-space: pre-wrap; }
+.error { color: var(--error); }
+.warning { color: var(--warning); }
+
+main { overflow: auto; padding: 1rem; }
+#canvas { position: relative; }
+#canvas svg { position: absolute; inset: 0; overflow: visible; }
+#canvas path.link { fill: none; stroke: var(--line); stroke-width: 1.5; }
+#canvas marker path { fill: var(--line); }
+#canvas text { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+
+.card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 11rem;
+  max-width: 20rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.card:hover, .card:focus-visible { border-color: var(--accent); }
+.card strong { overflow-wrap: anywhere; }
+.card .kind { color: var(--muted); font-size: 12px; }
+.card .marks { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+.card .mark {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  font-size: 11px;
+}
+.card.unparsed { border-color: var(--error); }
