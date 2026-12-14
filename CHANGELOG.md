@@ -7,17 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- setup mode: `hvents --setup events.yaml` serves a browser editor that shows events and the links between them, checks and saves them. No events run in this mode. `--listen` (default `127.0.0.1:8992`) and `--page` (default `index.html`) change where it listens and which page it serves
-- cargo feature `setup`, enabled by default
-
-### Changed
-
-- `index.html` is the setup mode editor, it replaces the page that generated configuration from forms
-- the events JSON schema rejects unknown keys, events without exactly one type and both `next_event` and `next_event_template`
-- the deb package installs `/opt/hvents/index.html`
-
 ## [0.6.2] - 2026-12-12
 
 ### Added
@@ -34,11 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - time expressions accept a list of days before a clock time or `sunrise`/`sunset`, e.g. `repeat: mon-fri 10:00`, `weekdays 8:00`, `sat,sun sunset`
 - `period` accepts opening hours strings, e.g. `mon-fri 9:00-15:00`, `mon-fri`, `mon 10:00-fri 20:00` or `"mon-fri 6:30-21:00; sat 8:30-21:00"`
 - `period` accepts a list of windows, strings and `from`/`to` mappings can be mixed, the event is allowed when any of them matches
+- setup mode: `hvents --setup events.yaml` serves a browser editor that shows events and the links between them, checks and saves them. No events run in this mode. `--listen` (default `127.0.0.1:8992`) and `--page` (default `index.html`) change where it listens and which page it serves
+- cargo feature `setup`, enabled by default
 
 ### Changed
 
 - a list of days in a `period` `from`/`to` (e.g. `from: mon-fri 6:30`) is rejected instead of silently resolving to one fixed date, use the opening hours format
 - the deb package installs `hvents.service` to `/usr/lib/systemd/system/` and lets cargo-deb manage the unit: upgrades restart a running service, removal stops and masks it, purge cleans up its state; the service is still not enabled or started automatically
+- `index.html` is the setup mode editor, it replaces the page that generated configuration from forms
+- the events JSON schema rejects unknown keys, events without exactly one type and both `next_event` and `next_event_template`
+- the deb package installs `/opt/hvents/index.html`
 
 ### Fixed
 
